@@ -170,6 +170,15 @@ class MainActivity : ComponentActivity() {
             geminiAccess = geminiAccess,
             lifecycleCoordinator = lifecycleCoordinator,
             events = object : VoiceSessionEvents {
+                override fun onSetupComplete() {
+                    if (::bridge.isInitialized) {
+                        bridge.emitEvent(
+                            "onLiveServiceState",
+                            JSONObject().put("running", true).put("setupComplete", true)
+                        )
+                    }
+                }
+
                 override fun onAmplitude(rmsNormalized: Float) {
                     if (::bridge.isInitialized) {
                         bridge.emitEvent(
@@ -207,7 +216,7 @@ class MainActivity : ComponentActivity() {
                     if (::bridge.isInitialized) {
                         bridge.emitEvent(
                             "onLiveServiceState",
-                            JSONObject().put("running", false)
+                            JSONObject().put("running", false).put("setupComplete", false)
                         )
                     }
                 }
@@ -368,7 +377,10 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(this, LiveVoiceService::class.java)
             ContextCompat.startForegroundService(this, intent)
         }
-        bridge.emitEvent("onLiveServiceState", JSONObject().put("running", started))
+        bridge.emitEvent(
+            "onLiveServiceState",
+            JSONObject().put("running", started).put("setupComplete", voiceOrchestrator.isSetupComplete)
+        )
         return started
     }
 
@@ -376,7 +388,10 @@ class MainActivity : ComponentActivity() {
         voiceOrchestrator.stop()
         val stopIntent = Intent(this, LiveVoiceService::class.java).setAction(LiveVoiceService.STOP)
         startService(stopIntent)
-        bridge.emitEvent("onLiveServiceState", JSONObject().put("running", false))
+        bridge.emitEvent(
+            "onLiveServiceState",
+            JSONObject().put("running", false).put("setupComplete", false)
+        )
     }
 
     @Deprecated("Handled via ActivityCompat callback for MobileActions compatibility")

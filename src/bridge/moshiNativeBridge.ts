@@ -25,6 +25,7 @@ export interface MoshiNativeState {
   characterState: string;
   liveServiceRunning: boolean;
   nativeVoiceActive?: boolean;
+  nativeVoiceSetupComplete?: boolean;
   overlayVisible: boolean;
   credential: {
     isConfigured: boolean;

@@ -5,12 +5,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.moshi.app.legacy.NativeAudioConfig
@@ -47,6 +50,8 @@ class NativeAudioEngine(
     private var recordingJob: Job? = null
     private var playbackJob: Job? = null
     private var listener: NativeAudioListener? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     @Volatile
     private var recordingActive = false
@@ -59,6 +64,9 @@ class NativeAudioEngine(
 
     @Volatile
     private var echoSuppressed = false
+
+    @Volatile
+    private var silencedReported = false
 
     override val isReady: Boolean
         get() = recordingActive && playbackActive
@@ -84,6 +92,8 @@ class NativeAudioEngine(
             return false
         }
 
+        audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        silencedReported = false
         val recOk = startRecording()
         val playOk = startPlayback()
         if (!recOk || !playOk) {
@@ -100,6 +110,10 @@ class NativeAudioEngine(
     override fun stop() {
         stopRecording()
         stopPlayback()
+        muted = false
+        echoSuppressed = false
+        silencedReported = false
+        audioManager = null
         listener = null
     }
 
@@ -161,11 +175,37 @@ class NativeAudioEngine(
             recordingActive = true
             recordingJob = scope.launch {
                 val buffer = ByteArray(config.micBufferBytes)
+                var lastSilenceCheckMs = 0L
+                var silencedHits = 0
                 while (isActive && recordingActive) {
                     try {
                         if (muted || echoSuppressed) {
                             delay(35)
                             continue
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastSilenceCheckMs >= 1000L) {
+                                lastSilenceCheckMs = now
+                                val silenced = try {
+                                    audioRecord?.activeRecordingConfiguration?.isClientSilenced == true
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                if (silenced) {
+                                    silencedHits++
+                                    if (silencedHits >= 2 && !silencedReported) {
+                                        silencedReported = true
+                                        listener?.onAudioSessionError(
+                                            "MIC_SILENCED",
+                                            "Microphone is blocked by another app (for example Spotify). Force-stop that app and tap mic again."
+                                        )
+                                    }
+                                } else {
+                                    silencedHits = 0
+                                    silencedReported = false
+                                }
+                            }
                         }
                         val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
                         if (read > 0) {
@@ -244,13 +284,15 @@ class NativeAudioEngine(
         }
 
         return try {
+            val playbackAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+
+            requestPlaybackAudioFocus(playbackAttributes)
+
             val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
+                .setAudioAttributes(playbackAttributes)
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setSampleRate(config.playbackSampleRateHz)
@@ -264,6 +306,7 @@ class NativeAudioEngine(
 
             if (track.state != AudioTrack.STATE_INITIALIZED) {
                 track.release()
+                abandonPlaybackAudioFocus()
                 return false
             }
 
@@ -336,6 +379,34 @@ class NativeAudioEngine(
         try {
             track?.release()
         } catch (_: Exception) {
+        }
+        abandonPlaybackAudioFocus()
+    }
+
+    private fun requestPlaybackAudioFocus(attributes: AudioAttributes) {
+        val am = audioManager ?: return
+        try {
+            abandonPlaybackAudioFocus()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener { }
+                .build()
+            audioFocusRequest = req
+            am.requestAudioFocus(req)
+        } catch (e: Exception) {
+            Log.w(TAG, "requestAudioFocus warning: ${e.message}")
+        }
+    }
+
+    private fun abandonPlaybackAudioFocus() {
+        val req = audioFocusRequest
+        audioFocusRequest = null
+        if (req != null) {
+            try {
+                audioManager?.abandonAudioFocusRequest(req)
+            } catch (_: Exception) {
+            }
         }
     }
 

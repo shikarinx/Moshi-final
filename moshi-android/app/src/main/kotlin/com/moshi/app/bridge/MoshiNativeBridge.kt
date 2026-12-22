@@ -67,6 +67,7 @@ class MoshiNativeBridge(
             .put("characterState", lifecycleCoordinator.getState().name)
             .put("liveServiceRunning", LiveVoiceService.running)
             .put("nativeVoiceActive", voiceOrchestrator.isSessionActive)
+            .put("nativeVoiceSetupComplete", voiceOrchestrator.isSetupComplete)
             .put("overlayVisible", LiveVoiceService.overlayVisible)
             .put(
                 "credential",
@@ -426,7 +427,10 @@ class MoshiNativeBridge(
         if (clean.isEmpty() || clean.length > 2000) {
             return errorJson("INVALID_TEXT", "Voice text must be between 1 and 2000 characters.")
         }
-        voiceOrchestrator.sendText(clean)
+        val accepted = voiceOrchestrator.sendText(clean)
+        if (!accepted) {
+            return errorJson("LIVE_NOT_CONNECTED", "Native Live Voice is not connected yet.")
+        }
         return JSONObject().put("ok", true).toString()
     }
 

@@ -9,6 +9,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
@@ -60,7 +61,8 @@ class GeminiLiveTransport(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val connectExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -85,14 +87,26 @@ class GeminiLiveTransport(
     var isSetupComplete: Boolean = false
         private set
 
+    @Volatile
+    private var reconnectAttempts: Int = 0
+
     fun connect(config: LiveSessionConfig = LiveSessionConfig()) {
         if (isConnected || isConnecting) return
+        openSocket(config, resetRetries = true)
+    }
+
+    private fun openSocket(config: LiveSessionConfig, resetRetries: Boolean) {
         activeConfig = config
+        if (resetRetries) {
+            reconnectAttempts = 0
+        }
         isSetupComplete = false
         isConnecting = true
         val gen = connectGeneration.incrementAndGet()
         synchronized(preSetupAudioBuffer) {
-            preSetupAudioBuffer.clear()
+            if (resetRetries) {
+                preSetupAudioBuffer.clear()
+            }
         }
 
         val readResult = credentialStore.readApiKey()
@@ -132,6 +146,7 @@ class GeminiLiveTransport(
                     for (event in events) {
                         when (event) {
                             LiveServerEvent.SetupComplete -> {
+                                reconnectAttempts = 0
                                 isSetupComplete = true
                                 flushBufferedAudio()
                                 listener.onSetupComplete()
@@ -153,16 +168,18 @@ class GeminiLiveTransport(
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    isConnecting = false
-                    isConnected = false
-                    isSetupComplete = false
+                    if (gen == connectGeneration.get()) {
+                        isConnecting = false
+                        isConnected = false
+                        isSetupComplete = false
+                    }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    isConnecting = false
-                    isConnected = false
-                    isSetupComplete = false
                     if (gen == connectGeneration.get()) {
+                        isConnecting = false
+                        isConnected = false
+                        isSetupComplete = false
                         if (code != 1000) {
                             listener.onError(
                                 "LIVE_CLOSED_$code",
@@ -174,15 +191,29 @@ class GeminiLiveTransport(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (gen != connectGeneration.get()) return
                     isConnecting = false
                     isConnected = false
                     isSetupComplete = false
-                    if (gen == connectGeneration.get()) {
-                        listener.onError(
-                            "LIVE_CONNECTION_FAILED",
-                            t.message ?: "Live WebSocket connection failed."
-                        )
+                    if (isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                        reconnectAttempts++
+                        val retryGen = gen
+                        isConnecting = true
+                        connectExecutor.execute {
+                            try {
+                                Thread.sleep(600L)
+                            } catch (_: InterruptedException) {
+                                return@execute
+                            }
+                            if (retryGen != connectGeneration.get()) return@execute
+                            openSocket(activeConfig, resetRetries = false)
+                        }
+                        return
                     }
+                    listener.onError(
+                        "LIVE_CONNECTION_FAILED",
+                        formatConnectionError(t)
+                    )
                 }
             })
 
@@ -191,6 +222,25 @@ class GeminiLiveTransport(
             } else {
                 webSocket = socket
             }
+        }
+    }
+
+    private fun isTransientSocketFailure(t: Throwable): Boolean {
+        if (t !is IOException) return false
+        val msg = t.message?.lowercase().orEmpty()
+        return msg.contains("abort") ||
+            msg.contains("reset") ||
+            msg.contains("broken pipe") ||
+            msg.contains("eof")
+    }
+
+    private fun formatConnectionError(t: Throwable): String {
+        val raw = t.message.orEmpty()
+        val lower = raw.lowercase()
+        return if (lower.contains("software caused connection abort") || lower.contains("connection reset")) {
+            "Connection dropped (network switch or background restriction). Allow unrestricted battery for MOSHI and tap mic to reconnect."
+        } else {
+            raw.ifBlank { "Live WebSocket connection failed." }
         }
     }
 
@@ -248,9 +298,9 @@ class GeminiLiveTransport(
         webSocket?.send(payload.toString())
     }
 
-    fun sendText(text: String) {
+    fun sendText(text: String): Boolean {
         val clean = text.trim()
-        if (!isConnected || clean.isEmpty()) return
+        if (!isConnected || !isSetupComplete || clean.isEmpty()) return false
         val msg = JSONObject().put(
             "client_content",
             JSONObject()
@@ -264,7 +314,7 @@ class GeminiLiveTransport(
                 )
                 .put("turn_complete", true)
         )
-        webSocket?.send(msg.toString())
+        return webSocket?.send(msg.toString()) == true
     }
 
     fun interrupt() {
@@ -292,6 +342,7 @@ class GeminiLiveTransport(
 
     companion object {
         private const val MAX_PRE_SETUP_CHUNKS = 50
+        private const val MAX_RECONNECT_ATTEMPTS = 1
         private const val DIRECT_WS_ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val CONSTRAINED_WS_ENDPOINT =

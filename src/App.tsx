@@ -54,6 +54,7 @@ import {
   parseOfflineNativeCommand,
   saveMoshiPrefsToNative,
   sendNativeChat,
+  sendNativeVoiceText,
   setNativeVoiceMuted,
   startNativeAutonomousTask,
   startNativeVoicePipeline,
@@ -169,6 +170,7 @@ export function App() {
   >(() => false);
   const flushTranscriptsRef = useRef<() => void>(() => {});
   const nativeVoiceActiveRef = useRef<boolean>(false);
+  const nativeVoiceSetupCompleteRef = useRef<boolean>(false);
   const nativeLastErrorRef = useRef<string | null>(null);
   const nativePendingChatsRef = useRef<
     Map<
@@ -547,17 +549,22 @@ export function App() {
         }
       }
     );
-    const unsubLiveState = subscribeNativeEvent<{ running?: boolean }>(
+    const unsubLiveState = subscribeNativeEvent<{
+      running?: boolean;
+      setupComplete?: boolean;
+    }>(
       'onLiveServiceState',
       (payload) => {
         const running = Boolean(payload.running);
+        const setupReady = running && payload.setupComplete === true;
         nativeVoiceActiveRef.current = running;
+        nativeVoiceSetupCompleteRef.current = setupReady;
         setIsActive(running);
         if (running) {
           nativeLastErrorRef.current = null;
           setMicPermission('granted');
           setActivityState('LISTENING');
-          setStatusText('Listening...');
+          setStatusText(setupReady ? 'Listening...' : 'Connecting native voice...');
         } else {
           setAmplitude(0);
           setActivityState('IDLE');
@@ -592,6 +599,7 @@ export function App() {
       const msg = payload.message || payload.code || 'Voice session error.';
       nativeLastErrorRef.current = msg;
       nativeVoiceActiveRef.current = false;
+      nativeVoiceSetupCompleteRef.current = false;
       setIsActive(false);
       setAmplitude(0);
       setActivityState('IDLE');
@@ -1006,6 +1014,7 @@ export function App() {
       } else {
         nativeLastErrorRef.current = null;
         nativeVoiceActiveRef.current = false;
+        nativeVoiceSetupCompleteRef.current = false;
         stopNativeVoicePipeline();
         setIsActive(false);
         setActivityState('IDLE');
@@ -1383,6 +1392,16 @@ export function App() {
         return;
       }
 
+      if (isAndroidNativeHost() && nativeVoiceSetupCompleteRef.current) {
+        const liveAck = sendNativeVoiceText(trimmed);
+        if (liveAck.ok) {
+          setActivityState('THINKING');
+          setStatusText('MOSHI is thinking...');
+          return;
+        }
+        nativeVoiceSetupCompleteRef.current = false;
+      }
+
       setIsSendingText(true);
       setActivityState('THINKING');
       setStatusText('MOSHI is thinking...');
@@ -1428,7 +1447,7 @@ export function App() {
           });
 
           appendMessage({ text: replyText, isUser: false });
-          setStatusText('Tap to talk with MOSHI');
+          setStatusText(nativeVoiceActiveRef.current ? 'Listening...' : 'Tap to talk with MOSHI');
           return;
         }
 

@@ -15,6 +15,7 @@ import com.moshi.app.security.KeystoreCredentialStore
 import java.util.concurrent.atomic.AtomicLong
 
 interface VoiceSessionEvents {
+    fun onSetupComplete() {}
     fun onAmplitude(rmsNormalized: Float)
     fun onTranscript(speaker: String, text: String)
     fun onTurnComplete()
@@ -40,6 +41,9 @@ class MoshiVoiceSessionOrchestrator(
     @Volatile
     var isSessionActive: Boolean = false
         private set
+
+    val isSetupComplete: Boolean
+        get() = transport?.isSetupComplete == true
 
     fun start(config: LiveSessionConfig): Boolean {
         if (isSessionActive) return true
@@ -75,6 +79,7 @@ class MoshiVoiceSessionOrchestrator(
                         sleeping = false
                     )
                     LiveVoiceService.updateStatus("Listening", "Ready — speak a command.")
+                    events.onSetupComplete()
                 }
 
                 override fun onAudioPcm24k(pcmBytes: ByteArray) {
@@ -110,6 +115,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onError(code: String, message: String) {
+                    audioEngine.setEchoSuppressed(false)
                     LiveVoiceService.updateStatus("Error", message)
                     events.onSessionError(code, message)
                     if (code == "KEY_MISSING" || code == "LIVE_CONNECTION_FAILED") {
@@ -137,7 +143,12 @@ class MoshiVoiceSessionOrchestrator(
             }
 
             override fun onAudioSessionError(code: String, message: String) {
+                audioEngine.setEchoSuppressed(false)
+                LiveVoiceService.updateStatus("Error", message)
                 events.onSessionError(code, message)
+                if (code == "MIC_SILENCED") {
+                    stop()
+                }
             }
         })
 
@@ -153,9 +164,14 @@ class MoshiVoiceSessionOrchestrator(
         return true
     }
 
-    fun sendText(text: String) {
-        lifecycleCoordinator.update(thinking = true)
-        transport?.sendText(text)
+    fun sendText(text: String): Boolean {
+        val activeTransport = transport ?: return false
+        if (!activeTransport.isSetupComplete) return false
+        val sent = activeTransport.sendText(text)
+        if (sent) {
+            lifecycleCoordinator.update(thinking = true)
+        }
+        return sent
     }
 
     fun interrupt() {
