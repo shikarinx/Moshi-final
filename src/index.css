@@ -313,7 +313,7 @@ html[data-moshi-theme='ultron'] .moshi-stage-texture {
 /* Layered hollow poster display typography */
 .moshi-poster-outline {
   color: transparent;
-  -webkit-text-stroke: 1.5px currentColor;
+  -webkit-text-stroke: 1.5px var(--moshi-text);
   letter-spacing: 0.08em;
 }
 

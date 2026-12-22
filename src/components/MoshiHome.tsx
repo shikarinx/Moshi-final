@@ -406,37 +406,35 @@ export const MoshiHome: React.FC<MoshiHomeProps> = ({
               <div className="relative pt-1 sm:pt-2 select-none">
                 <p
                   aria-hidden="true"
-                  className="moshi-poster-outline text-[44px] sm:text-[62px] lg:text-[74px] leading-[0.88] text-[var(--moshi-text)] opacity-35 truncate"
+                  className="moshi-poster-outline text-[40px] sm:text-[58px] lg:text-[72px] leading-[0.9] opacity-25 truncate"
                 >
                   {cal.weekday}
                 </p>
-                <div className="absolute inset-0 flex items-center pointer-events-none">
-                  <div className="relative inline-flex items-baseline">
-                    <span
-                      className="text-xs sm:text-sm tracking-[0.34em] font-bold uppercase pl-1"
-                      style={{
-                        color:
-                          themeStyle.scheme === 'dark' ? themeStyle.primaryHex : '#1d0b14',
-                      }}
-                    >
-                      {stateWord}
-                    </span>
-                    <span
-                      className="font-signature text-[52px] sm:text-[68px] lg:text-[78px] leading-none -ml-10 sm:-ml-12 translate-y-2 sm:translate-y-3"
-                      style={{
-                        color:
-                          themeStyle.scheme === 'dark'
-                            ? '#f8fafc'
-                            : 'var(--moshi-text)',
-                        textShadow:
-                          themeStyle.scheme === 'dark'
-                            ? `0 6px 26px ${themeStyle.primaryHex}66`
-                            : '0 6px 18px rgba(255,255,255,0.65)',
-                      }}
-                    >
-                      {cal.monthScript}
-                    </span>
-                  </div>
+                <div className="flex flex-wrap items-baseline gap-x-3.5 -mt-5 sm:-mt-7 pl-0.5 pointer-events-none">
+                  <span
+                    className="text-xs sm:text-sm tracking-[0.28em] font-bold uppercase whitespace-nowrap"
+                    style={{
+                      color:
+                        themeStyle.scheme === 'dark' ? themeStyle.primaryHex : '#1d0b14',
+                    }}
+                  >
+                    {stateWord}
+                  </span>
+                  <span
+                    className="font-signature text-[48px] sm:text-[64px] lg:text-[74px] leading-none"
+                    style={{
+                      color:
+                        themeStyle.scheme === 'dark'
+                          ? '#f8fafc'
+                          : 'var(--moshi-text)',
+                      textShadow:
+                        themeStyle.scheme === 'dark'
+                          ? `0 6px 26px ${themeStyle.primaryHex}66`
+                          : '0 6px 18px rgba(255,255,255,0.65)',
+                    }}
+                  >
+                    {cal.monthScript}
+                  </span>
                 </div>
               </div>
 

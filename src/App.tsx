@@ -161,6 +161,7 @@ export function App() {
   const longPressTriggeredRef = useRef<boolean>(false);
   const lastWakeTriggerRef = useRef<number>(0);
   const callSpeechRecRef = useRef<SpeechRecognitionInstance | null>(null);
+  const wakeRecRef = useRef<SpeechRecognitionInstance | null>(null);
   const settingsNoticeTimerRef = useRef<number | null>(null);
   const liveReconnectTimerRef = useRef<number | null>(null);
   const pendingLiveConfirmRef = useRef<string | null>(null);
@@ -1045,6 +1046,21 @@ export function App() {
     setIsActive(nextActive);
 
     if (nextActive) {
+      // Synchronously release any browser SpeechRecognition instance before grabbing the mic
+      // so Google STT does not collide with getUserMedia on mobile/Android.
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      wakeRecRef.current = null;
+      try {
+        callSpeechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      callSpeechRecRef.current = null;
+
       if (settingsRef.current.soundEffects) {
         audioEngineRef.current?.playCueTone('activate');
       }
@@ -1058,7 +1074,7 @@ export function App() {
           setMicPermission('unknown');
           setStatusText('No microphone detected — use text chat');
         } else if (errCode === 'busy') {
-          setStatusText('Microphone busy in another app — try again or use chat');
+          setStatusText('Mic busy (Google/Assistant may be recording) — retry or use chat');
         } else {
           setMicPermission('denied');
           setStatusText('Microphone permission denied — allow mic or use text chat');
@@ -1110,9 +1126,17 @@ export function App() {
     setStatusText('Interrupted');
   }, []);
 
-  // Wake word listener (pauses when mic session is active and stops on fatal errors)
+  // Wake word listener (web-only; pauses when mic session is active and stops on fatal/busy errors)
   useEffect(() => {
-    if (!settings.wakeWordEnabled || isActive || !isOnline) return;
+    if (isAndroidNativeHost() || !settings.wakeWordEnabled || isActive || !isOnline) {
+      try {
+        wakeRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      wakeRecRef.current = null;
+      return;
+    }
     const SpeechRec = getSpeechRecognitionCtor();
     if (!SpeechRec) return;
 
@@ -1135,6 +1159,7 @@ export function App() {
       if (cancelled || isActiveRef.current) return;
       try {
         recognition = new SpeechRec();
+        wakeRecRef.current = recognition;
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.lang = 'en-IN';
@@ -1165,16 +1190,20 @@ export function App() {
           if (
             code === 'not-allowed' ||
             code === 'service-not-allowed' ||
-            code === 'audio-capture'
+            code === 'audio-capture' ||
+            code === 'aborted'
           ) {
             hadFatalError = true;
             return;
           }
-          scheduleRestart(5000);
+          scheduleRestart(8000);
         };
         recognition.onend = () => {
-          if (!hadFatalError) {
-            scheduleRestart(3000);
+          if (wakeRecRef.current === recognition) {
+            wakeRecRef.current = null;
+          }
+          if (!hadFatalError && !cancelled && !isActiveRef.current) {
+            scheduleRestart(4000);
           }
         };
         recognition.start();
@@ -1194,6 +1223,9 @@ export function App() {
         recognition?.stop();
       } catch {
         // ignore
+      }
+      if (wakeRecRef.current === recognition) {
+        wakeRecRef.current = null;
       }
     };
   }, [settings.wakeWordEnabled, isActive, isOnline, connectLiveIfNeeded]);
@@ -1223,7 +1255,7 @@ export function App() {
       }
 
       const SpeechRec = getSpeechRecognitionCtor();
-      if (SpeechRec) {
+      if (!isAndroidNativeHost() && !isActiveRef.current && SpeechRec) {
         try {
           const rec = new SpeechRec();
           rec.lang = 'hi-IN';
@@ -1715,7 +1747,7 @@ export function App() {
     setStatusText(nextMuted ? 'Muted' : 'Listening...');
   };
 
-  const speechSupported = Boolean(getSpeechRecognitionCtor());
+  const speechSupported = !isAndroidNativeHost() && Boolean(getSpeechRecognitionCtor());
 
   return (
     <div className="relative min-h-screen w-full bg-[var(--moshi-bg)] moshi-grid-bg text-[var(--moshi-text)] flex flex-col md:flex-row overflow-x-hidden">
