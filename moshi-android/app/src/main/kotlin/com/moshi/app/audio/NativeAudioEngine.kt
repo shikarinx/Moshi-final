@@ -163,8 +163,9 @@ class NativeAudioEngine(
         }
         val bufSize = minBuf.coerceAtLeast(config.micBufferBytes * 4)
 
-        val candidate = createAudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufSize)
-            ?: createAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufSize)
+        val candidate = createAudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufSize)
+            ?: createAudioRecord(MediaRecorder.AudioSource.MIC, bufSize)
+            ?: createAudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufSize)
             ?: return false
 
         audioRecord = candidate

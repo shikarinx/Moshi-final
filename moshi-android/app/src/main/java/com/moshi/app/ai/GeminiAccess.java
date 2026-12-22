@@ -257,18 +257,31 @@ public final class GeminiAccess {
             + "- \"tap_text\": tap a visible UI element using its exact label in action.target\n"
             + "- \"type_text\": type action.text into an editable non-password field (optional action.target hint)\n"
             + "- \"scroll\": scroll action.direction (\"DOWN\", \"UP\", \"LEFT\", or \"RIGHT\")\n"
-            + "- \"open_app\": open an app by common name in action.app (e.g. \"Instagram\", \"WhatsApp\", \"YouTube\", \"Gmail\", \"Chrome\", \"Maps\", \"Spotify\", \"Settings\")\n"
+            + "- \"open_app\": open an app by common name in action.app (e.g. \"Instagram\", \"WhatsApp\", \"YouTube\", \"Gmail\", \"Chrome\", \"Maps\", \"Spotify\", \"Settings\", \"Camera\", \"Messages\", \"Phone\", \"Calculator\", \"Gallery\", \"Play Store\", \"Telegram\", \"Snapchat\")\n"
+            + "- \"search_youtube\": open YouTube search directly using action.query\n"
+            + "- \"search_web\": open Google web search directly using action.query\n"
+            + "- \"recents\": open recent apps switcher\n"
+            + "- \"notifications\": open notification shade\n"
+            + "- \"quick_settings\": open Quick Settings panel (for Wi-Fi, Bluetooth, Hotspot, Airplane Mode, Dark Mode, Brightness, Rotation)\n"
+            + "- \"screenshot\": capture a screenshot\n"
+            + "- \"lock_screen\": lock the device screen\n"
+            + "- \"volume_up\": raise media volume\n"
+            + "- \"volume_down\": lower media volume\n"
+            + "- \"mute\": toggle media mute\n"
+            + "- \"flashlight_on\": turn on camera flashlight\n"
+            + "- \"flashlight_off\": turn off camera flashlight\n"
             + "- \"back\": press Android Back\n"
             + "- \"home\": go to Home screen\n"
             + "- \"wait\": pause briefly for UI loading\n"
             + "- \"done\": goal is completed\n"
             + "Rules:\n"
+            + "- Prefer fast direct actions (open_app, search_youtube, search_web, quick_settings, flashlight_on/off, volume_up/down) when applicable.\n"
             + "- Never attempt to type passwords or bypass lock screens.\n"
             + "- Set status=\"done\" once the goal is completed or cannot go further safely.\n"
-            + "- Set status=\"need_user\" if user input or login is required.\n"
+            + "- Set status=\"need_user\" if user input, OTP, or login is required.\n"
             + "- Otherwise set status=\"acting\".\n"
             + "- Keep caption VERY short, uppercase ticker style (2-4 words, e.g. \"CHECKING THE SCREEN\", \"TAPPING FOLLOW\", \"OPENING CHAT\", \"TYPING MESSAGE\", \"SENDING MESSAGE\", \"DONE\").\n"
-            + "- Respond ONLY with JSON object: { \"status\": \"acting\"|\"done\"|\"need_user\", \"caption\": string, \"reason\": string, \"action\": { \"type\": string, \"target\": string, \"text\": string, \"direction\": string, \"app\": string } }.";
+            + "- Respond ONLY with JSON object: { \"status\": \"acting\"|\"done\"|\"need_user\", \"caption\": string, \"reason\": string, \"action\": { \"type\": string, \"target\": string, \"text\": string, \"direction\": string, \"app\": string, \"query\": string } }.";
 
         JSONObject userPayload = new JSONObject()
             .put("goal", goal)
@@ -298,52 +311,71 @@ public final class GeminiAccess {
                     .put("temperature", 0.2)
             );
 
-        HttpsURLConnection connection = null;
-        try {
-            String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
-                + safeModel
-                + ":generateContent";
-            connection = connections.open(new URL(endpoint));
-            if (observer != null) observer.opened(connection);
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(12_000);
-            connection.setReadTimeout(20_000);
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("x-goog-api-key", key);
+        String[] candidatesOrder = "gemini-4-hydrogen".equals(safeModel)
+            ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
+            : new String[]{safeModel, "gemini-4-hydrogen", "gemini-helium"};
 
-            try (OutputStream out = connection.getOutputStream()) {
-                out.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            }
+        Failure lastNotFound = null;
+        for (String candidateModel : candidatesOrder) {
+            HttpsURLConnection connection = null;
+            try {
+                String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
+                    + candidateModel
+                    + ":generateContent";
+                connection = connections.open(new URL(endpoint));
+                if (observer != null) observer.opened(connection);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(12_000);
+                connection.setReadTimeout(20_000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setRequestProperty("x-goog-api-key", key);
 
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) {
-                throw failure(status, read(connection.getErrorStream(), 65_536));
-            }
-
-            JSONObject resp = new JSONObject(read(connection.getInputStream(), 131_072));
-            JSONArray candidates = resp.optJSONArray("candidates");
-            if (candidates == null || candidates.length() == 0) {
-                throw new IOException("Gemini returned no planner candidates.");
-            }
-            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
-            JSONArray parts = content != null ? content.optJSONArray("parts") : null;
-            String rawText = (parts != null && parts.length() > 0)
-                ? parts.getJSONObject(0).optString("text", "{}").trim()
-                : "{}";
-            if (rawText.startsWith("```")) {
-                int firstNl = rawText.indexOf('\n');
-                int lastFence = rawText.lastIndexOf("```");
-                if (firstNl > 0 && lastFence > firstNl) {
-                    rawText = rawText.substring(firstNl + 1, lastFence).trim();
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
+
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    Failure f = failure(status, read(connection.getErrorStream(), 65_536));
+                    if (status == 404) {
+                        lastNotFound = new Failure(
+                            f.code,
+                            status,
+                            "Model '" + candidateModel + "' not found for your key."
+                        );
+                        continue;
+                    }
+                    throw f;
+                }
+
+                JSONObject resp = new JSONObject(read(connection.getInputStream(), 131_072));
+                JSONArray candidates = resp.optJSONArray("candidates");
+                if (candidates == null || candidates.length() == 0) {
+                    throw new IOException("Gemini returned no planner candidates.");
+                }
+                JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+                JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+                String rawText = (parts != null && parts.length() > 0)
+                    ? parts.getJSONObject(0).optString("text", "{}").trim()
+                    : "{}";
+                if (rawText.startsWith("```")) {
+                    int firstNl = rawText.indexOf('\n');
+                    int lastFence = rawText.lastIndexOf("```");
+                    if (firstNl > 0 && lastFence > firstNl) {
+                        rawText = rawText.substring(firstNl + 1, lastFence).trim();
+                    }
+                }
+                return new JSONObject(rawText);
+            } finally {
+                if (connection != null) connection.disconnect();
+                if (observer != null) observer.opened(null);
             }
-            return new JSONObject(rawText);
-        } finally {
-            if (connection != null) connection.disconnect();
-            if (observer != null) observer.opened(null);
         }
+        throw lastNotFound != null
+            ? lastNotFound
+            : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini planner model found for your key.");
     }
 
     /**

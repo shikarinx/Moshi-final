@@ -19,8 +19,10 @@ data class PrimeContactRecord(
 class HinglishCommandParser : CommandParserContract {
 
     override fun parse(text: String): ParsedAppCommand? {
-        val cleaned = text.trim()
-        if (cleaned.isEmpty() || cleaned.length > MAX_COMMAND_CHARS) return null
+        val rawTrimmed = text.trim()
+        if (rawTrimmed.isEmpty() || rawTrimmed.length > MAX_COMMAND_CHARS) return null
+        val cleaned = normalizeUtterance(rawTrimmed)
+        if (cleaned.isEmpty()) return null
         val lower = cleaned.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 
         // 1. YouTube & Web searches (check before generic "open <app>" so "search youtube ..." matches properly)
@@ -123,31 +125,81 @@ class HinglishCommandParser : CommandParserContract {
         }
 
         // 6. Hardware & system controls (check before generic "open <app>" / "<app> kholo")
-        if (lower.contains("volume up") || lower.contains("volume badhao") || lower.contains("sound badhao")) {
+        if (lower.contains("volume up") ||
+            lower.contains("increase volume") ||
+            lower.contains("raise volume") ||
+            lower.contains("turn up volume") ||
+            lower.contains("turn up the volume") ||
+            lower.contains("volume badhao") ||
+            lower.contains("sound badhao")
+        ) {
             return ParsedAppCommand("VOLUME_UP")
         }
-        if (lower.contains("volume down") || lower.contains("volume kam") || lower.contains("sound kam")) {
+        if (lower.contains("volume down") ||
+            lower.contains("decrease volume") ||
+            lower.contains("lower volume") ||
+            lower.contains("turn down volume") ||
+            lower.contains("turn down the volume") ||
+            lower.contains("volume kam") ||
+            lower.contains("sound kam")
+        ) {
             return ParsedAppCommand("VOLUME_DOWN")
         }
-        if (lower.contains("torch on") || lower.contains("flashlight on") || lower.contains("torch on karo")) {
+        if (lower.contains("torch on") ||
+            lower.contains("flashlight on") ||
+            lower.contains("turn on flashlight") ||
+            lower.contains("turn on the flashlight") ||
+            lower.contains("turn on torch") ||
+            lower.contains("turn on the torch") ||
+            lower.contains("torch jalao") ||
+            lower.contains("light on karo")
+        ) {
             return ParsedAppCommand("FLASHLIGHT_ON")
         }
-        if (lower.contains("torch off") || lower.contains("flashlight off") || lower.contains("torch band")) {
+        if (lower.contains("torch off") ||
+            lower.contains("flashlight off") ||
+            lower.contains("turn off flashlight") ||
+            lower.contains("turn off the flashlight") ||
+            lower.contains("turn off torch") ||
+            lower.contains("turn off the torch") ||
+            lower.contains("torch band") ||
+            lower.contains("light off")
+        ) {
             return ParsedAppCommand("FLASHLIGHT_OFF")
         }
-        if (lower.contains("wifi on") || lower.contains("wi-fi on") || lower.contains("wifi on karo")) {
+        if (lower.contains("wifi on") ||
+            lower.contains("wi-fi on") ||
+            lower.contains("turn on wifi") ||
+            lower.contains("turn on wi-fi") ||
+            lower.contains("wifi on karo")
+        ) {
             return ParsedAppCommand("WIFI_ON")
         }
-        if (lower.contains("wifi off") || lower.contains("wi-fi off") || lower.contains("wifi band")) {
+        if (lower.contains("wifi off") ||
+            lower.contains("wi-fi off") ||
+            lower.contains("turn off wifi") ||
+            lower.contains("turn off wi-fi") ||
+            lower.contains("wifi band")
+        ) {
             return ParsedAppCommand("WIFI_OFF")
         }
-        if (lower.contains("bluetooth on") || lower.contains("bluetooth on karo")) {
+        if (lower.contains("bluetooth on") ||
+            lower.contains("turn on bluetooth") ||
+            lower.contains("bluetooth on karo")
+        ) {
             return ParsedAppCommand("BLUETOOTH_ON")
         }
-        if (lower.contains("bluetooth off") || lower.contains("bluetooth band")) {
+        if (lower.contains("bluetooth off") ||
+            lower.contains("turn off bluetooth") ||
+            lower.contains("bluetooth band")
+        ) {
             return ParsedAppCommand("BLUETOOTH_OFF")
         }
-        if (lower.contains("mute volume") || lower.contains("mute phone") || lower.contains("sound band")) {
+        if (lower.contains("mute volume") ||
+            lower.contains("mute phone") ||
+            lower.contains("mute my phone") ||
+            lower.contains("sound band")
+        ) {
             return ParsedAppCommand("VOLUME_MUTE")
         }
 
@@ -170,7 +222,7 @@ class HinglishCommandParser : CommandParserContract {
         if (lower.contains("screenshot") || lower.contains("screen shot")) {
             return ParsedAppCommand("TAKE_SCREENSHOT")
         }
-        if (lower.contains("lock screen") || lower.contains("lock phone") || lower.contains("screen lock")) {
+        if (lower.contains("lock screen") || lower.contains("lock phone") || lower.contains("lock my phone") || lower.contains("screen lock")) {
             return ParsedAppCommand("LOCK_SCREEN")
         }
         if (lower.contains("power menu") || lower.contains("power dialog")) {
@@ -182,8 +234,13 @@ class HinglishCommandParser : CommandParserContract {
 
         // 8. Opt-in Accessibility interactive screen controls (read, scroll, tap text, type text)
         if (lower.contains("read screen") ||
+            lower.contains("read my screen") ||
+            lower.contains("read the screen") ||
+            lower.contains("check my screen") ||
             lower.contains("what is on screen") ||
+            lower.contains("what is on my screen") ||
             lower.contains("what's on screen") ||
+            lower.contains("what's on my screen") ||
             lower.contains("screen padho") ||
             lower.contains("screen dekho")
         ) {
@@ -246,7 +303,10 @@ class HinglishCommandParser : CommandParserContract {
         for (pattern in OPEN_APP_PATTERNS) {
             val match = pattern.find(lower)
             if (match != null) {
-                val appName = sanitizeParam(match.groupValues[1], 80)
+                val appName = sanitizeParam(
+                    match.groupValues[1].replace(Regex("^(?:the|my)\\s+"), ""),
+                    80
+                )
                 if (appName.isNotEmpty()) {
                     return ParsedAppCommand(
                         type = "OPEN_APP",
@@ -258,6 +318,19 @@ class HinglishCommandParser : CommandParserContract {
         }
 
         return null
+    }
+
+    private fun normalizeUtterance(input: String): String {
+        var result = input
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.', '!', '?', ',', ';', ':')
+            .trim()
+        result = result
+            .replace(Regex("^(?:hey\\s+)?moshi[,\\s]+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:please|can you|could you|just)\\s+", RegexOption.IGNORE_CASE), "")
+            .trim()
+        return result
     }
 
     /**

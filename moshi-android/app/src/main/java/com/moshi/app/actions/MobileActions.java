@@ -114,15 +114,23 @@ public final class MobileActions {
                 public Intent app(String label) {
                     PackageManager pm = activity.getPackageManager();
                     Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                    String wanted = normalize(label);
+                    Intent partialMatch = null;
                     for (ResolveInfo info : pm.queryIntentActivities(main, 0)) {
-                        if (normalize(info.loadLabel(pm).toString()).equals(normalize(label))
-                            && info.activityInfo.exported) {
+                        if (!info.activityInfo.exported) continue;
+                        String candidate = normalize(info.loadLabel(pm).toString());
+                        if (candidate.equals(wanted)) {
                             return new Intent(Intent.ACTION_MAIN)
                                 .addCategory(Intent.CATEGORY_LAUNCHER)
                                 .setClassName(info.activityInfo.packageName, info.activityInfo.name);
                         }
+                        if (partialMatch == null && wanted.length() >= 3 && candidate.contains(wanted)) {
+                            partialMatch = new Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_LAUNCHER)
+                                .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+                        }
                     }
-                    return null;
+                    return partialMatch;
                 }
 
                 @Override
@@ -402,6 +410,28 @@ public final class MobileActions {
             intent = activity.getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps");
         } else if ("settings".equals(app)) {
             intent = new Intent(android.provider.Settings.ACTION_SETTINGS);
+        } else if ("camera".equals(app)) {
+            intent = new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+        } else if (Arrays.asList("phone", "dialer", "keypad").contains(app)) {
+            intent = new Intent(Intent.ACTION_DIAL);
+        } else if (Arrays.asList("messages", "sms", "messaging").contains(app)) {
+            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING);
+        } else if ("calculator".equals(app)) {
+            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR);
+        } else if ("calendar".equals(app)) {
+            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR);
+        } else if (Arrays.asList("gallery", "photos", "albums").contains(app)) {
+            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY);
+        } else if (Arrays.asList("play store", "google play", "playstore").contains(app) && launcher.installed("com.android.vending")) {
+            intent = activity.getPackageManager().getLaunchIntentForPackage("com.android.vending");
+        } else if ("telegram".equals(app) && launcher.installed("org.telegram.messenger")) {
+            intent = activity.getPackageManager().getLaunchIntentForPackage("org.telegram.messenger");
+        } else if ("snapchat".equals(app) && launcher.installed("com.snapchat.android")) {
+            intent = activity.getPackageManager().getLaunchIntentForPackage("com.snapchat.android");
+        } else if ("facebook".equals(app) && launcher.installed("com.facebook.katana")) {
+            intent = activity.getPackageManager().getLaunchIntentForPackage("com.facebook.katana");
+        } else if (Arrays.asList("twitter", "x").contains(app) && launcher.installed("com.twitter.android")) {
+            intent = activity.getPackageManager().getLaunchIntentForPackage("com.twitter.android");
         } else {
             intent = launcher.app(input);
         }

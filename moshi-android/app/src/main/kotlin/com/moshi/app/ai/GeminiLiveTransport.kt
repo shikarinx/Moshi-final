@@ -10,7 +10,6 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -212,7 +211,7 @@ class GeminiLiveTransport(
                     }
                     listener.onError(
                         "LIVE_CONNECTION_FAILED",
-                        formatConnectionError(t)
+                        formatConnectionError(t, response)
                     )
                 }
             })
@@ -234,7 +233,12 @@ class GeminiLiveTransport(
             msg.contains("eof")
     }
 
-    private fun formatConnectionError(t: Throwable): String {
+    private fun formatConnectionError(t: Throwable, response: Response?): String {
+        val httpCode = response?.code
+        if (httpCode != null && httpCode >= 400) {
+            val httpMsg = response.message.ifBlank { "Rejected" }
+            return "Live WebSocket rejected (HTTP $httpCode: $httpMsg)."
+        }
         val raw = t.message.orEmpty()
         val lower = raw.lowercase()
         return if (lower.contains("software caused connection abort") || lower.contains("connection reset")) {
@@ -245,18 +249,13 @@ class GeminiLiveTransport(
     }
 
     private fun buildAuthenticatedRequest(apiKey: String): Request {
-        return try {
-            val ephemeral = geminiAccess.createLiveToken(apiKey, null)
-            val encoded = URLEncoder.encode(ephemeral, StandardCharsets.UTF_8.name())
-            Request.Builder()
-                .url("$CONSTRAINED_WS_ENDPOINT?access_token=$encoded")
-                .build()
-        } catch (_: Exception) {
-            Request.Builder()
-                .url(DIRECT_WS_ENDPOINT)
-                .header("x-goog-api-key", apiKey)
-                .build()
-        }
+        // Ephemeral auth_tokens (BidiGenerateContentConstrained) are v1alpha-only in the
+        // Google GenAI SDK, whereas Gemini Live runs on v1beta BidiGenerateContent.
+        // Pass the Keystore-stored key strictly in the native OkHttp header (never in URL or WebView).
+        return Request.Builder()
+            .url(DIRECT_WS_ENDPOINT)
+            .header("x-goog-api-key", apiKey)
+            .build()
     }
 
     fun sendMicPcm16k(pcmBytes: ByteArray) {

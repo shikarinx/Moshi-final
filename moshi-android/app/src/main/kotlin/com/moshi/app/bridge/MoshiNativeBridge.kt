@@ -17,6 +17,7 @@ import com.moshi.app.actions.MobileActions
 import com.moshi.app.agent.MoshiScreenAgent
 import com.moshi.app.ai.GeminiAccess
 import com.moshi.app.ai.LiveSessionConfig
+import com.moshi.app.audio.MoshiTtsSpeaker
 import com.moshi.app.character.CharacterModelManager
 import com.moshi.app.commands.HinglishCommandParser
 import com.moshi.app.legacy.VoiceLifecycleCoordinator
@@ -45,6 +46,7 @@ class MoshiNativeBridge(
     private val commandParser: HinglishCommandParser,
     private val memoryDatabase: MoshiMemoryDatabase,
     private val voiceOrchestrator: MoshiVoiceSessionOrchestrator,
+    private val ttsSpeaker: MoshiTtsSpeaker,
     private val screenAgent: MoshiScreenAgent,
     private val characterModelManager: CharacterModelManager,
     private val lifecycleCoordinator: VoiceLifecycleCoordinator,
@@ -89,6 +91,7 @@ class MoshiNativeBridge(
                     )
                     .put("overlay", Settings.canDrawOverlays(activity))
                     .put("accessibility", MoshiAccessibilityService.isEnabled(activity))
+                    .put("accessibilityConnected", MoshiAccessibilityService.isRunning())
             )
             .put("importedCharacterCount", models.size)
             .put(
@@ -100,7 +103,11 @@ class MoshiNativeBridge(
                     .put("memoryStore", "sqlite_synced")
                     .put(
                         "accessibility",
-                        if (MoshiAccessibilityService.isEnabled(activity)) "enabled_interactive" else "opt_in_disabled"
+                        when {
+                            MoshiAccessibilityService.isRunning() -> "enabled_interactive"
+                            MoshiAccessibilityService.isEnabled(activity) -> "enabled_unbound"
+                            else -> "opt_in_disabled"
+                        }
                     )
                     .put("callMonitor", "opt_in_disabled")
             )
@@ -436,7 +443,26 @@ class MoshiNativeBridge(
 
     @JavascriptInterface
     fun interruptNativeVoice(): String {
+        ttsSpeaker.stop()
         voiceOrchestrator.interrupt()
+        return JSONObject().put("ok", true).toString()
+    }
+
+    @JavascriptInterface
+    fun speakNativeText(text: String?, language: String?, speechRate: Double): String {
+        val clean = text?.trim().orEmpty()
+        if (clean.isEmpty()) {
+            return errorJson("INVALID_TEXT", "Speech text cannot be empty.")
+        }
+        val safeLang = language?.trim().orEmpty().ifEmpty { "hinglish" }.take(16)
+        val rate = if (speechRate.isFinite()) speechRate.toFloat() else 1.0f
+        val queued = ttsSpeaker.speak(clean, safeLang, rate)
+        return JSONObject().put("ok", queued).toString()
+    }
+
+    @JavascriptInterface
+    fun stopNativeSpeech(): String {
+        ttsSpeaker.stop()
         return JSONObject().put("ok", true).toString()
     }
 
@@ -652,11 +678,13 @@ class MoshiNativeBridge(
 
     @JavascriptInterface
     fun getScreenContext(): String {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
-            return errorJson(
-                "PERMISSION_REQUIRED",
+        if (!MoshiAccessibilityService.isRunning()) {
+            val msg = if (MoshiAccessibilityService.isEnabled(activity)) {
+                "MOSHI Device Control is ON in Settings, but Android paused it. Toggle it OFF and back ON in Settings -> Accessibility."
+            } else {
                 "Enable 'MOSHI Device Control' in Settings -> Accessibility first."
-            )
+            }
+            return errorJson("PERMISSION_REQUIRED", msg)
         }
         return MoshiAccessibilityService.readScreenContext().toString()
     }

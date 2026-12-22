@@ -779,7 +779,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 { label: 'Contacts', on: nativeState.permissions.readContacts },
                 { label: 'Alerts', on: nativeState.permissions.postNotifications },
                 { label: 'Overlay', on: nativeState.permissions.overlay },
-                { label: 'Control', on: Boolean(nativeState.permissions.accessibility) },
+                {
+                  label: 'Control',
+                  on: Boolean(
+                    nativeState.permissions.accessibilityConnected ??
+                      nativeState.permissions.accessibility
+                  ),
+                },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -793,6 +799,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               ))}
             </div>
+            {nativeState.permissions.accessibility &&
+              nativeState.permissions.accessibilityConnected === false && (
+                <p className="text-[11px] text-[#DC2626]">
+                  Device Control is toggled ON, but Android paused it. Open Device Control and
+                  toggle it OFF then back ON.
+                </p>
+              )}
 
             <div className="space-y-2 pt-2 border-t border-[var(--moshi-divider)]">
               <div className="flex items-center gap-2 text-xs text-[var(--moshi-text-soft)]">

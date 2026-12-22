@@ -1,7 +1,11 @@
 package com.moshi.app.agent
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import androidx.core.content.ContextCompat
 import com.moshi.app.accessibility.MoshiAccessibilityService
 import com.moshi.app.actions.MobileActions
@@ -115,11 +119,16 @@ class MoshiScreenAgent(
         if (goal.isEmpty()) {
             return JSONObject().put("ok", false).put("code", "EMPTY_GOAL").put("message", "Enter a task for MOSHI to run.")
         }
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
+            val message = if (MoshiAccessibilityService.isEnabled(activity)) {
+                "MOSHI Device Control is turned ON in Settings, but Android paused it. Toggle it OFF and back ON in Settings -> Accessibility."
+            } else {
+                "Enable 'MOSHI Device Control' in Settings -> Accessibility first."
+            }
             return JSONObject()
                 .put("ok", false)
                 .put("code", "PERMISSION_REQUIRED")
-                .put("message", "Enable 'MOSHI Device Control' in Settings -> Accessibility first.")
+                .put("message", message)
         }
         val keyRead = credentialStore.readApiKey()
         if (keyRead !is KeystoreCredentialStore.ReadResult.Present) {
@@ -368,6 +377,49 @@ class MoshiScreenAgent(
                 }
                 StepExecutionOutcome(true, "Opening $app.")
             }
+            "search_youtube" -> {
+                val query = action.optString("query").trim()
+                if (query.isEmpty()) return StepExecutionOutcome(false, "Missing YouTube search query.")
+                val payload = JSONObject().put("action", "search_youtube").put("query", query)
+                activity.runOnUiThread {
+                    mobileActions.execute("agent-yt-$currentStep", "mobile_action", payload.toString())
+                }
+                StepExecutionOutcome(true, "Searching YouTube for '$query'.")
+            }
+            "search_web" -> {
+                val query = action.optString("query").trim()
+                if (query.isEmpty()) return StepExecutionOutcome(false, "Missing web search query.")
+                val payload = JSONObject().put("action", "search_web").put("query", query)
+                activity.runOnUiThread {
+                    mobileActions.execute("agent-web-$currentStep", "mobile_action", payload.toString())
+                }
+                StepExecutionOutcome(true, "Searching web for '$query'.")
+            }
+            "recents" -> {
+                val ok = MoshiAccessibilityService.performAction("RECENTS")
+                StepExecutionOutcome(ok, if (ok) "Opened recent apps." else "Could not open recents.")
+            }
+            "notifications" -> {
+                val ok = MoshiAccessibilityService.performAction("NOTIFICATIONS")
+                StepExecutionOutcome(ok, if (ok) "Opened notifications." else "Could not open notifications.")
+            }
+            "quick_settings" -> {
+                val ok = MoshiAccessibilityService.performAction("QUICK_SETTINGS")
+                StepExecutionOutcome(ok, if (ok) "Opened Quick Settings." else "Could not open Quick Settings.")
+            }
+            "screenshot" -> {
+                val ok = MoshiAccessibilityService.performAction("TAKE_SCREENSHOT")
+                StepExecutionOutcome(ok, if (ok) "Captured screenshot." else "Could not take screenshot.")
+            }
+            "lock_screen" -> {
+                val ok = MoshiAccessibilityService.performAction("LOCK_SCREEN")
+                StepExecutionOutcome(ok, if (ok) "Locked screen." else "Could not lock screen.")
+            }
+            "volume_up" -> adjustAgentVolume(AudioManager.ADJUST_RAISE, "Raised volume.")
+            "volume_down" -> adjustAgentVolume(AudioManager.ADJUST_LOWER, "Lowered volume.")
+            "mute" -> adjustAgentVolume(AudioManager.ADJUST_TOGGLE_MUTE, "Toggled volume mute.")
+            "flashlight_on" -> setAgentFlashlight(true)
+            "flashlight_off" -> setAgentFlashlight(false)
             "back" -> {
                 val ok = MoshiAccessibilityService.performAction("GO_BACK")
                 StepExecutionOutcome(ok, if (ok) "Pressed Back." else "Could not go Back.")
@@ -378,6 +430,31 @@ class MoshiScreenAgent(
             }
             "wait" -> StepExecutionOutcome(true, "Waiting for screen update.")
             else -> StepExecutionOutcome(false, "Unsupported agent action '$type'.")
+        }
+    }
+
+    private fun adjustAgentVolume(direction: Int, successMsg: String): StepExecutionOutcome {
+        return try {
+            val audio = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return StepExecutionOutcome(false, "AudioManager unavailable.")
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            StepExecutionOutcome(true, successMsg)
+        } catch (e: SecurityException) {
+            StepExecutionOutcome(false, "Do Not Disturb blocks volume change.")
+        }
+    }
+
+    private fun setAgentFlashlight(enabled: Boolean): StepExecutionOutcome {
+        return try {
+            val cam = activity.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                ?: return StepExecutionOutcome(false, "Camera service unavailable.")
+            val id = cam.cameraIdList.firstOrNull {
+                cam.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return StepExecutionOutcome(false, "No flash unit found.")
+            cam.setTorchMode(id, enabled)
+            StepExecutionOutcome(true, if (enabled) "Flashlight turned on." else "Flashlight turned off.")
+        } catch (e: Exception) {
+            StepExecutionOutcome(false, e.message ?: "Could not toggle flashlight.")
         }
     }
 

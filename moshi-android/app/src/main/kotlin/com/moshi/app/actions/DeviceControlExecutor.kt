@@ -88,12 +88,20 @@ class DeviceControlExecutor(
         }
     }
 
+    private fun accessibilityUnavailableMessage(actionHint: String): String {
+        return if (MoshiAccessibilityService.isEnabled(activity)) {
+            "MOSHI Device Control is ON in Settings, but Android paused it. Toggle it OFF and back ON in Settings -> Accessibility to $actionHint."
+        } else {
+            "Enable 'MOSHI Device Control' in Settings -> Accessibility to $actionHint."
+        }
+    }
+
     private fun readCurrentScreen(): JSONObject {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
             return status(
                 "permission_required",
                 "READ_SCREEN",
-                "Enable 'MOSHI Device Control' in Settings -> Accessibility to read the screen."
+                accessibilityUnavailableMessage("read the screen")
             )
         }
         val snapshot = MoshiAccessibilityService.readScreenContext()
@@ -106,11 +114,11 @@ class DeviceControlExecutor(
     }
 
     private fun runScroll(direction: String): JSONObject {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
             return status(
                 "permission_required",
                 "SCROLL_$direction",
-                "Enable 'MOSHI Device Control' in Settings -> Accessibility to scroll apps."
+                accessibilityUnavailableMessage("scroll apps")
             )
         }
         val result = MoshiAccessibilityService.scroll(direction)
@@ -118,11 +126,11 @@ class DeviceControlExecutor(
     }
 
     private fun runTypeText(text: String, targetField: String?): JSONObject {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
             return status(
                 "permission_required",
                 "TYPE_TEXT",
-                "Enable 'MOSHI Device Control' in Settings -> Accessibility to type into fields."
+                accessibilityUnavailableMessage("type into fields")
             )
         }
         val result = MoshiAccessibilityService.typeText(text, targetField)
@@ -130,11 +138,11 @@ class DeviceControlExecutor(
     }
 
     private fun runTapText(target: String): JSONObject {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
             return status(
                 "permission_required",
                 "TAP_TEXT",
-                "Enable 'MOSHI Device Control' in Settings -> Accessibility to tap buttons on screen."
+                accessibilityUnavailableMessage("tap buttons on screen")
             )
         }
         val result = MoshiAccessibilityService.tapByText(target, confirmed = false)
@@ -161,11 +169,11 @@ class DeviceControlExecutor(
     }
 
     private fun runAccessibilityAction(action: String, successMessage: String): JSONObject {
-        if (!MoshiAccessibilityService.isEnabled(activity)) {
+        if (!MoshiAccessibilityService.isRunning()) {
             return status(
                 "permission_required",
                 action,
-                "Enable 'MOSHI Device Control' in Settings -> Accessibility to run $action."
+                accessibilityUnavailableMessage("run $action")
             )
         }
         val ok = MoshiAccessibilityService.performAction(action)

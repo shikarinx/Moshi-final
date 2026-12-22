@@ -56,9 +56,11 @@ import {
   sendNativeChat,
   sendNativeVoiceText,
   setNativeVoiceMuted,
+  speakNativeText,
   startNativeAutonomousTask,
   startNativeVoicePipeline,
   stopNativeAutonomousTask,
+  stopNativeSpeech,
   stopNativeVoicePipeline,
   subscribeNativeEvent,
   syncMemoriesToNative,
@@ -685,6 +687,12 @@ export function App() {
           if (status === 'permission_required') {
             setActiveSection('SETTINGS');
           }
+          if (!nativeVoiceSetupCompleteRef.current) {
+            speakNativeText(reply, {
+              language: settingsRef.current.preferredLanguage,
+              speechRate: settingsRef.current.speechRate,
+            });
+          }
           if (sendFeedbackToLive && liveClientRef.current?.isSetupComplete) {
             liveClientRef.current.sendText(reply);
           }
@@ -795,7 +803,25 @@ export function App() {
       appendMessage({ text: inputText, isUser: true });
       appliedSetting = tryApplyVoiceSettings(inputText, true);
       if (!appliedSetting) {
-        runLocalCommand(inputText, true);
+        const ranLocally = runLocalCommand(inputText, true);
+        if (
+          !ranLocally &&
+          isAndroidNativeHost() &&
+          /\b(open|launch|search|play|tap|click|type|scroll|send|message|call|turn on|turn off|toggle|enable|disable|hotspot|dark mode|airplane|khol ke|pe search|lagao|bhejo|chalu|band)\b/i.test(
+            inputText
+          )
+        ) {
+          const nativeState = getNativeBridgeState();
+          if (nativeState.permissions.accessibilityConnected) {
+            const ack = startNativeAutonomousTask(inputText);
+            if (ack.ok) {
+              appendMessage({
+                text: `Running on your phone: ${inputText}`,
+                isUser: false,
+              });
+            }
+          }
+        }
       }
     }
     if (outputText && !appliedSetting && !wasSuppressed) {
@@ -992,6 +1018,7 @@ export function App() {
         }
         setHasApiKey(true);
         nativeLastErrorRef.current = null;
+        stopNativeSpeech();
         if (settingsRef.current.soundEffects) {
           audioEngineRef.current?.playCueTone('activate');
         }
@@ -1015,6 +1042,7 @@ export function App() {
         nativeLastErrorRef.current = null;
         nativeVoiceActiveRef.current = false;
         nativeVoiceSetupCompleteRef.current = false;
+        stopNativeSpeech();
         stopNativeVoicePipeline();
         setIsActive(false);
         setActivityState('IDLE');
@@ -1393,6 +1421,7 @@ export function App() {
       }
 
       if (isAndroidNativeHost() && nativeVoiceSetupCompleteRef.current) {
+        stopNativeSpeech();
         const liveAck = sendNativeVoiceText(trimmed);
         if (liveAck.ok) {
           setActivityState('THINKING');
@@ -1413,18 +1442,23 @@ export function App() {
             .slice(0, 12)
             .map((m) => `- ${m.key}: ${m.value}`)
             .join('\n');
+          const nativeState = getNativeBridgeState();
+          const canControlDevice = Boolean(nativeState.permissions.accessibilityConnected);
           const systemPrompt = [
             `You are MOSHI, ${s.userName || 'Sir'}'s personal AI voice companion.`,
             `Personality: ${s.personality}. Speaking style: ${s.voiceStyle}. Language: ${s.preferredLanguage}. Response length: ${s.responseLength}.`,
             `Creator profile (only mention when asked about your creator/developer): ${MOSHI_CREATOR_PROFILE.handles.join(' / ')} — real name ${MOSHI_CREATOR_PROFILE.realName}, email ${MOSHI_CREATOR_PROFILE.email}, alt names ${MOSHI_CREATOR_PROFILE.alternativeNames.join(', ')}, DOB ${MOSHI_CREATOR_PROFILE.dateOfBirth} (${MOSHI_CREATOR_PROFILE.age}), signature ${MOSHI_CREATOR_PROFILE.devSignature}.`,
             memoryLines ? `Saved memories:\n${memoryLines}` : '',
-            'Keep replies natural, warm, and concise. Never claim an Android device action ran unless confirmed.',
+            canControlDevice
+              ? 'ANDROID DEVICE CONTROL IS LIVE & ENABLED: Whenever the user asks you to actually DO any action or multi-step task on their phone (open apps, search inside apps, play videos/music, tap, type, scroll, change phone settings, toggle hotspot/airplane/dark mode/wifi/bluetooth, read screen, draft/send messages), give a brief natural confirmation AND append exactly ONE tag at the very end: [[MOSHI_RUN_TASK:<clear task goal>]]. Never add this tag for normal chat, jokes, or questions.'
+              : 'If the user asks to perform an Android device action, remind them to enable MOSHI Device Control in Config -> Device Control (or toggle it OFF and back ON if Android paused it).',
+            'Keep replies natural, warm, and concise. Never claim a device action already finished before it actually executes.',
           ]
             .filter(Boolean)
             .join('\n');
 
           const reqId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          const replyText = await new Promise<string>((resolve, reject) => {
+          const rawReply = await new Promise<string>((resolve, reject) => {
             const timer = window.setTimeout(() => {
               nativePendingChatsRef.current.delete(reqId);
               reject(new Error('Gemini request timed out.'));
@@ -1446,7 +1480,26 @@ export function App() {
             }
           });
 
+          const taskMatch = rawReply.match(/\[\[MOSHI_RUN_TASK:\s*([^\]]+?)\s*\]\]/i);
+          let replyText = rawReply.replace(/\[\[MOSHI_RUN_TASK:[^\]]*\]\]/gi, '').trim();
+          if (taskMatch?.[1] && canControlDevice) {
+            const taskGoal = taskMatch[1].trim();
+            const taskAck = startNativeAutonomousTask(taskGoal);
+            if (!taskAck.ok) {
+              replyText = taskAck.message || 'Could not start that task on your phone.';
+            } else if (!replyText) {
+              replyText = `Starting on your phone: ${taskGoal}`;
+            }
+          }
+          if (!replyText) {
+            replyText = 'On it!';
+          }
+
           appendMessage({ text: replyText, isUser: false });
+          speakNativeText(replyText, {
+            language: s.preferredLanguage,
+            speechRate: s.speechRate,
+          });
           setStatusText(nativeVoiceActiveRef.current ? 'Listening...' : 'Tap to talk with MOSHI');
           return;
         }
