@@ -122,22 +122,7 @@ class HinglishCommandParser : CommandParserContract {
             }
         }
 
-        // 6. Open App
-        for (pattern in OPEN_APP_PATTERNS) {
-            val match = pattern.find(lower)
-            if (match != null) {
-                val appName = sanitizeParam(match.groupValues[1], 80)
-                if (appName.isNotEmpty()) {
-                    return ParsedAppCommand(
-                        type = "OPEN_APP",
-                        params = mapOf("app_name" to appName),
-                        requiresConfirmation = false
-                    )
-                }
-            }
-        }
-
-        // 7. Hardware & system controls
+        // 6. Hardware & system controls (check before generic "open <app>" / "<app> kholo")
         if (lower.contains("volume up") || lower.contains("volume badhao") || lower.contains("sound badhao")) {
             return ParsedAppCommand("VOLUME_UP")
         }
@@ -166,7 +151,7 @@ class HinglishCommandParser : CommandParserContract {
             return ParsedAppCommand("VOLUME_MUTE")
         }
 
-        // 8. Opt-in Accessibility global device navigation commands
+        // 7. Opt-in Accessibility global device navigation commands
         if (lower == "go home" || lower == "home" || lower.contains("home screen") || lower.contains("home jao")) {
             return ParsedAppCommand("GO_HOME")
         }
@@ -176,11 +161,11 @@ class HinglishCommandParser : CommandParserContract {
         if (lower.contains("recent apps") || lower == "recents" || lower.contains("open recents") || lower.contains("recent kholo")) {
             return ParsedAppCommand("RECENTS")
         }
-        if (lower.contains("open notification") || lower.contains("show notification") || lower.contains("notifications kholo") || lower == "notifications") {
-            return ParsedAppCommand("NOTIFICATIONS")
-        }
         if (lower.contains("quick settings") || lower.contains("control center") || lower.contains("notification panel")) {
             return ParsedAppCommand("QUICK_SETTINGS")
+        }
+        if (lower.contains("open notification") || lower.contains("show notification") || lower.contains("notifications kholo") || lower == "notifications") {
+            return ParsedAppCommand("NOTIFICATIONS")
         }
         if (lower.contains("screenshot") || lower.contains("screen shot")) {
             return ParsedAppCommand("TAKE_SCREENSHOT")
@@ -195,7 +180,7 @@ class HinglishCommandParser : CommandParserContract {
             return ParsedAppCommand("SPLIT_SCREEN")
         }
 
-        // 9. Opt-in Accessibility interactive screen controls (read, scroll, tap text, type text)
+        // 8. Opt-in Accessibility interactive screen controls (read, scroll, tap text, type text)
         if (lower.contains("read screen") ||
             lower.contains("what is on screen") ||
             lower.contains("what's on screen") ||
@@ -251,6 +236,21 @@ class HinglishCommandParser : CommandParserContract {
                     return ParsedAppCommand(
                         type = "TAP_TEXT",
                         params = mapOf("target" to target),
+                        requiresConfirmation = false
+                    )
+                }
+            }
+        }
+
+        // 9. Open App (fallback after system/navigation intents so "notifications kholo" / "open recents" win)
+        for (pattern in OPEN_APP_PATTERNS) {
+            val match = pattern.find(lower)
+            if (match != null) {
+                val appName = sanitizeParam(match.groupValues[1], 80)
+                if (appName.isNotEmpty()) {
+                    return ParsedAppCommand(
+                        type = "OPEN_APP",
+                        params = mapOf("app_name" to appName),
                         requiresConfirmation = false
                     )
                 }

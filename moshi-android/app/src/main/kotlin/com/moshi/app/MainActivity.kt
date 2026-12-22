@@ -380,7 +380,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Deprecated("Handled via ActivityCompat callback for MobileActions compatibility")
-    @Suppress("OVERRIDE_DEPRECATION")
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<String>,
