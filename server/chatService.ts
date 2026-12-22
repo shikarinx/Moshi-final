@@ -19,6 +19,7 @@ import {
   buildMoshiSystemPrompt,
   getGeminiApiKey,
   getSharedAi,
+  isTransientUpstreamError,
 } from './aiConfig';
 import {
   appendToolExecutionRound,
@@ -81,6 +82,48 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
       }
     );
   });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateContentWithFallback(
+  params: Omit<Parameters<ReturnType<typeof getSharedAi>['models']['generateContent']>[0], 'model'>,
+  label: string
+) {
+  const candidates: Array<{ model: string; waitBeforeMs: number }> = [
+    { model: AI_MODEL_CONFIG.textModel, waitBeforeMs: 0 },
+    { model: AI_MODEL_CONFIG.fallbackTextModel, waitBeforeMs: 400 },
+    { model: AI_MODEL_CONFIG.fallbackTextModel, waitBeforeMs: 900 },
+  ];
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    const attempt = candidates[i];
+    if (attempt.waitBeforeMs > 0) {
+      await delay(attempt.waitBeforeMs);
+    }
+    try {
+      return await withTimeout(
+        getSharedAi().models.generateContent({
+          ...params,
+          model: attempt.model,
+        }),
+        AI_MODEL_CONFIG.chatTimeoutMs,
+        label
+      );
+    } catch (err) {
+      lastError = err;
+      const isLast = i === candidates.length - 1;
+      if (isLast || !isTransientUpstreamError(err)) {
+        throw err;
+      }
+      console.warn(
+        `[MOSHI /api/chat] ${attempt.model} transiently unavailable; retrying with ${candidates[i + 1].model}`
+      );
+    }
+  }
+  throw lastError;
 }
 
 export function sanitizePrimeContacts(raw: unknown): PrimeContact[] {
@@ -195,17 +238,15 @@ export async function runMoshiChatWithTools(
   let finalText = '';
 
   for (let round = 0; round <= AI_MODEL_CONFIG.maxToolRounds; round++) {
-    const response = await withTimeout(
-      getSharedAi().models.generateContent({
-        model: AI_MODEL_CONFIG.textModel,
+    const response = await generateContentWithFallback(
+      {
         contents,
         config: {
           systemInstruction,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           tools: [{ functionDeclarations: declarations }],
         },
-      }),
-      AI_MODEL_CONFIG.chatTimeoutMs,
+      },
       'Gemini chat generation'
     );
 
@@ -287,16 +328,14 @@ export async function runMoshiChatWithTools(
 
     // On final allowed round, request concise natural summary if no text yet
     if (round === AI_MODEL_CONFIG.maxToolRounds) {
-      const summaryResponse = await withTimeout(
-        getSharedAi().models.generateContent({
-          model: AI_MODEL_CONFIG.textModel,
+      const summaryResponse = await generateContentWithFallback(
+        {
           contents,
           config: {
             systemInstruction,
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
-        }),
-        AI_MODEL_CONFIG.chatTimeoutMs,
+        },
         'Gemini tool follow-up'
       );
       finalText = (summaryResponse.text ?? '').trim();

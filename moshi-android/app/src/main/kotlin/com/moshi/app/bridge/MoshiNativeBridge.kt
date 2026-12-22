@@ -17,7 +17,6 @@ import com.moshi.app.actions.MobileActions
 import com.moshi.app.agent.MoshiScreenAgent
 import com.moshi.app.ai.GeminiAccess
 import com.moshi.app.ai.LiveSessionConfig
-import com.moshi.app.audio.MoshiTtsSpeaker
 import com.moshi.app.character.CharacterModelManager
 import com.moshi.app.commands.HinglishCommandParser
 import com.moshi.app.legacy.VoiceLifecycleCoordinator
@@ -46,7 +45,6 @@ class MoshiNativeBridge(
     private val commandParser: HinglishCommandParser,
     private val memoryDatabase: MoshiMemoryDatabase,
     private val voiceOrchestrator: MoshiVoiceSessionOrchestrator,
-    private val ttsSpeaker: MoshiTtsSpeaker,
     private val screenAgent: MoshiScreenAgent,
     private val characterModelManager: CharacterModelManager,
     private val lifecycleCoordinator: VoiceLifecycleCoordinator,
@@ -443,26 +441,7 @@ class MoshiNativeBridge(
 
     @JavascriptInterface
     fun interruptNativeVoice(): String {
-        ttsSpeaker.stop()
         voiceOrchestrator.interrupt()
-        return JSONObject().put("ok", true).toString()
-    }
-
-    @JavascriptInterface
-    fun speakNativeText(text: String?, language: String?, speechRate: Double): String {
-        val clean = text?.trim().orEmpty()
-        if (clean.isEmpty()) {
-            return errorJson("INVALID_TEXT", "Speech text cannot be empty.")
-        }
-        val safeLang = language?.trim().orEmpty().ifEmpty { "hinglish" }.take(16)
-        val rate = if (speechRate.isFinite()) speechRate.toFloat() else 1.0f
-        val queued = ttsSpeaker.speak(clean, safeLang, rate)
-        return JSONObject().put("ok", queued).toString()
-    }
-
-    @JavascriptInterface
-    fun stopNativeSpeech(): String {
-        ttsSpeaker.stop()
         return JSONObject().put("ok", true).toString()
     }
 

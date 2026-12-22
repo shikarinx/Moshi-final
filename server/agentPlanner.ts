@@ -1,4 +1,4 @@
-import { AI_MODEL_CONFIG, getSharedAi } from './aiConfig';
+import { AI_MODEL_CONFIG, getSharedAi, isTransientUpstreamError } from './aiConfig';
 
 export interface PlannedAgentStep {
   step: number;
@@ -62,43 +62,53 @@ export async function planAutonomousTaskSteps(goalRaw: string): Promise<AgentPla
   const timeout = setTimeout(() => controller.abort(), AI_MODEL_CONFIG.chatTimeoutMs);
 
   try {
-    const interaction = await ai.interactions.create({
-      model: AI_MODEL_CONFIG.textModel,
-      system_instruction: systemInstruction,
-      input: `User goal: ${goal}`,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            summary: { type: 'string' },
-            steps: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  caption: { type: 'string' },
-                  action: {
-                    type: 'string',
-                    enum: ['open_app', 'tap_text', 'type_text', 'scroll', 'back', 'home', 'wait', 'done'],
+    const createPlan = (model: string) =>
+      ai.interactions.create({
+        model,
+        system_instruction: systemInstruction,
+        input: `User goal: ${goal}`,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              steps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    caption: { type: 'string' },
+                    action: {
+                      type: 'string',
+                      enum: ['open_app', 'tap_text', 'type_text', 'scroll', 'back', 'home', 'wait', 'done'],
+                    },
+                    target: { type: 'string' },
+                    text: { type: 'string' },
+                    direction: { type: 'string', enum: ['DOWN', 'UP', 'LEFT', 'RIGHT'] },
+                    app: { type: 'string' },
+                    reason: { type: 'string' },
+                    requiresConfirmation: { type: 'boolean' },
                   },
-                  target: { type: 'string' },
-                  text: { type: 'string' },
-                  direction: { type: 'string', enum: ['DOWN', 'UP', 'LEFT', 'RIGHT'] },
-                  app: { type: 'string' },
-                  reason: { type: 'string' },
-                  requiresConfirmation: { type: 'boolean' },
+                  required: ['caption', 'action', 'reason'],
                 },
-                required: ['caption', 'action', 'reason'],
               },
             },
+            required: ['summary', 'steps'],
           },
-          required: ['summary', 'steps'],
         },
-      },
-    });
+      });
+
+    let interaction;
+    try {
+      interaction = await createPlan(AI_MODEL_CONFIG.textModel);
+    } catch (err) {
+      if (!isTransientUpstreamError(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      interaction = await createPlan(AI_MODEL_CONFIG.fallbackTextModel);
+    }
 
     const raw = (interaction.output_text ?? '').trim();
     if (!raw) {

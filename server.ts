@@ -15,8 +15,10 @@ import {
   ALLOWED_VOICE_STYLES,
   ALLOWED_VOICES,
   buildMoshiSystemPrompt,
+  extractReadableErrorMessage,
   getGeminiApiKey,
   getLiveAi,
+  getUpstreamStatusCode,
   sanitizeRecentHistory,
 } from './server/aiConfig';
 import {
@@ -195,25 +197,18 @@ async function startServer() {
       );
       res.json(result);
     } catch (err: unknown) {
-      const errRecord =
-        typeof err === 'object' && err !== null
-          ? (err as { statusCode?: unknown; status?: unknown })
-          : null;
-      const statusCode =
-        typeof errRecord?.statusCode === 'number'
-          ? errRecord.statusCode
-          : typeof errRecord?.status === 'number'
-            ? errRecord.status
-            : 500;
-      const rawMsg =
-        err instanceof Error ? err.message : 'Failed to generate response.';
-      const isTimeout = rawMsg.toLowerCase().includes('timed out');
+      const statusCode = getUpstreamStatusCode(err) ?? 500;
+      const readableMsg = extractReadableErrorMessage(
+        err,
+        'Unable to process chat request right now.'
+      );
+      const isTimeout = readableMsg.toLowerCase().includes('timed out');
       const finalStatus = isTimeout
         ? 504
         : statusCode === 429 || statusCode === 503 || statusCode === 504
           ? statusCode
           : 500;
-      console.error(`[MOSHI /api/chat] Request failed (${finalStatus})`);
+      console.error(`[MOSHI /api/chat] Request failed (${finalStatus}): ${readableMsg}`);
 
       let userError = 'Unable to process chat request right now.';
       let code = 'CHAT_FAILED';
@@ -225,7 +220,9 @@ async function startServer() {
           'Gemini API rate or daily quota limit reached. Please try again later.';
         code = 'UPSTREAM_RATE_LIMIT';
       } else if (finalStatus === 503) {
-        userError = rawMsg;
+        userError = readableMsg.toLowerCase().includes('not configured')
+          ? readableMsg
+          : 'Gemini is experiencing temporary high demand. Please try again in a moment.';
         code = 'SERVICE_UNAVAILABLE';
       }
 
@@ -314,11 +311,11 @@ async function startServer() {
       const plan = await planAutonomousTaskSteps(goal);
       res.json(plan);
     } catch (err: unknown) {
-      const status =
-        typeof err === 'object' && err !== null && 'statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number'
-          ? (err as { statusCode: number }).statusCode
-          : 500;
-      const message = err instanceof Error ? err.message : 'Unable to plan autonomous steps.';
+      const status = getUpstreamStatusCode(err) ?? 500;
+      const message = extractReadableErrorMessage(
+        err,
+        'Unable to plan autonomous steps.'
+      );
       res.status(status).json({ error: message, code: 'AGENT_PLAN_FAILED' });
     }
   });

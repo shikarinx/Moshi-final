@@ -56,11 +56,9 @@ import {
   sendNativeChat,
   sendNativeVoiceText,
   setNativeVoiceMuted,
-  speakNativeText,
   startNativeAutonomousTask,
   startNativeVoicePipeline,
   stopNativeAutonomousTask,
-  stopNativeSpeech,
   stopNativeVoicePipeline,
   subscribeNativeEvent,
   syncMemoriesToNative,
@@ -687,12 +685,6 @@ export function App() {
           if (status === 'permission_required') {
             setActiveSection('SETTINGS');
           }
-          if (!nativeVoiceSetupCompleteRef.current) {
-            speakNativeText(reply, {
-              language: settingsRef.current.preferredLanguage,
-              speechRate: settingsRef.current.speechRate,
-            });
-          }
           if (sendFeedbackToLive && liveClientRef.current?.isSetupComplete) {
             liveClientRef.current.sendText(reply);
           }
@@ -1018,7 +1010,6 @@ export function App() {
         }
         setHasApiKey(true);
         nativeLastErrorRef.current = null;
-        stopNativeSpeech();
         if (settingsRef.current.soundEffects) {
           audioEngineRef.current?.playCueTone('activate');
         }
@@ -1042,7 +1033,6 @@ export function App() {
         nativeLastErrorRef.current = null;
         nativeVoiceActiveRef.current = false;
         nativeVoiceSetupCompleteRef.current = false;
-        stopNativeSpeech();
         stopNativeVoicePipeline();
         setIsActive(false);
         setActivityState('IDLE');
@@ -1421,7 +1411,6 @@ export function App() {
       }
 
       if (isAndroidNativeHost() && nativeVoiceSetupCompleteRef.current) {
-        stopNativeSpeech();
         const liveAck = sendNativeVoiceText(trimmed);
         if (liveAck.ok) {
           setActivityState('THINKING');
@@ -1496,10 +1485,6 @@ export function App() {
           }
 
           appendMessage({ text: replyText, isUser: false });
-          speakNativeText(replyText, {
-            language: s.preferredLanguage,
-            speechRate: s.speechRate,
-          });
           setStatusText(nativeVoiceActiveRef.current ? 'Listening...' : 'Tap to talk with MOSHI');
           return;
         }

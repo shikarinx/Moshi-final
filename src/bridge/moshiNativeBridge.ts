@@ -98,8 +98,6 @@ interface RawMoshiNativeInterface {
   setNativeVoiceMuted?: (muted: boolean) => string;
   sendNativeVoiceText?: (text: string) => string;
   interruptNativeVoice?: () => string;
-  speakNativeText?: (text: string, language: string, speechRate: number) => string;
-  stopNativeSpeech?: () => string;
   parseOfflineCommand?: (text: string) => string;
   executeParsedCommand?: (id: string, text: string) => string;
   listNativeMemories?: () => string;
@@ -337,37 +335,6 @@ export function interruptNativeVoice(): BridgeAck {
     return { ok: false, code: 'WEB_HOST', message: 'Native Live interrupt requires Android host.' };
   }
   return parseAck(host.MoshiNative.interruptNativeVoice(), 'Failed to interrupt native Live.');
-}
-
-export function speakNativeText(
-  text: string,
-  options?: { language?: string; speechRate?: number }
-): BridgeAck {
-  const clean = text.trim();
-  if (!clean) {
-    return { ok: false, code: 'INVALID_TEXT', message: 'Speech text cannot be empty.' };
-  }
-  const host = getHostWindow();
-  if (!host?.MoshiNative?.speakNativeText) {
-    return { ok: false, code: 'WEB_HOST', message: 'Native Android TTS requires Android host.' };
-  }
-  const lang = options?.language || 'hinglish';
-  const rate =
-    typeof options?.speechRate === 'number' && Number.isFinite(options.speechRate)
-      ? Math.min(1.4, Math.max(0.7, options.speechRate))
-      : 1.0;
-  return parseAck(
-    host.MoshiNative.speakNativeText(clean, lang, rate),
-    'Failed to speak reply aloud.'
-  );
-}
-
-export function stopNativeSpeech(): BridgeAck {
-  const host = getHostWindow();
-  if (!host?.MoshiNative?.stopNativeSpeech) {
-    return { ok: false, code: 'WEB_HOST', message: 'Native Android TTS requires Android host.' };
-  }
-  return parseAck(host.MoshiNative.stopNativeSpeech(), 'Failed to stop native speech.');
 }
 
 export function parseOfflineNativeCommand(text: string): BridgeAck {

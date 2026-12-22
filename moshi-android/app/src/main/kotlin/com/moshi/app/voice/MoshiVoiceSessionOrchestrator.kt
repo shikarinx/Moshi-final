@@ -146,9 +146,6 @@ class MoshiVoiceSessionOrchestrator(
                 audioEngine.setEchoSuppressed(false)
                 LiveVoiceService.updateStatus("Error", message)
                 events.onSessionError(code, message)
-                if (code == "MIC_SILENCED") {
-                    stop()
-                }
             }
         })
 

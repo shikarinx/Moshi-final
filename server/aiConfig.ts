@@ -15,6 +15,7 @@ import type {
 
 export const AI_MODEL_CONFIG = {
   textModel: 'gemini-4-hydrogen',
+  fallbackTextModel: 'gemini-helium',
   liveModel: 'gemini-4-live',
   chatTimeoutMs: 25_000,
   maxToolRounds: 3,
@@ -22,6 +23,52 @@ export const AI_MODEL_CONFIG = {
   maxHistoryTurns: 12,
   maxHistoryTotalChars: 8000,
 } as const;
+
+export function getUpstreamStatusCode(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null) {
+    const rec = err as { statusCode?: unknown; status?: unknown; code?: unknown };
+    if (typeof rec.statusCode === 'number') return rec.statusCode;
+    if (typeof rec.status === 'number') return rec.status;
+    if (typeof rec.code === 'number') return rec.code;
+  }
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const match = msg.match(/"code"\s*:\s*(\d{3})/);
+  if (match) return Number(match[1]);
+  return undefined;
+}
+
+export function isTransientUpstreamError(err: unknown): boolean {
+  const status = getUpstreamStatusCode(err);
+  if (status === 503 || status === 502 || status === 504 || status === 500) {
+    return true;
+  }
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('temporarily') ||
+    msg.includes('timed out')
+  );
+}
+
+export function extractReadableErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: { message?: unknown }; message?: unknown };
+      const nested = parsed?.error?.message ?? parsed?.message;
+      if (typeof nested === 'string' && nested.trim()) {
+        return nested.trim();
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return trimmed;
+}
 
 export const ALLOWED_VOICES = new Set([
   'Kore',

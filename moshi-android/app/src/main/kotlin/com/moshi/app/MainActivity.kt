@@ -25,7 +25,6 @@ import com.moshi.app.actions.MobileActions
 import com.moshi.app.agent.MoshiScreenAgent
 import com.moshi.app.ai.GeminiAccess
 import com.moshi.app.ai.LiveSessionConfig
-import com.moshi.app.audio.MoshiTtsSpeaker
 import com.moshi.app.bridge.MoshiNativeBridge
 import com.moshi.app.bridge.MoshiWebViewHost
 import com.moshi.app.character.CharacterModelManager
@@ -59,7 +58,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var characterModelManager: CharacterModelManager
     private lateinit var lifecycleCoordinator: VoiceLifecycleCoordinator
     private lateinit var voiceOrchestrator: MoshiVoiceSessionOrchestrator
-    private lateinit var ttsSpeaker: MoshiTtsSpeaker
     private lateinit var screenAgent: MoshiScreenAgent
     private lateinit var bridge: MoshiNativeBridge
 
@@ -136,7 +134,6 @@ class MainActivity : ComponentActivity() {
         geminiAccess = GeminiAccess()
         commandParser = HinglishCommandParser()
         memoryDatabase = MoshiMemoryDatabase(this)
-        ttsSpeaker = MoshiTtsSpeaker(this)
         characterModelManager = CharacterModelManager(this)
         lifecycleCoordinator = VoiceLifecycleCoordinator(object : VoiceLifecycleListener {
             override fun onCharacterStateChanged(state: MoshiCharacterState) {
@@ -249,7 +246,6 @@ class MainActivity : ComponentActivity() {
             commandParser = commandParser,
             memoryDatabase = memoryDatabase,
             voiceOrchestrator = voiceOrchestrator,
-            ttsSpeaker = ttsSpeaker,
             screenAgent = screenAgent,
             characterModelManager = characterModelManager,
             lifecycleCoordinator = lifecycleCoordinator,
@@ -372,7 +368,6 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_REQUEST)
         }
         val started = if (sessionConfig != null) {
-            ttsSpeaker.stop()
             voiceOrchestrator.start(sessionConfig)
         } else {
             lifecycleCoordinator.update(micActive = true, muted = false)
@@ -435,7 +430,6 @@ class MainActivity : ComponentActivity() {
         } catch (_: IllegalArgumentException) {
         }
         voiceOrchestrator.stop()
-        ttsSpeaker.shutdown()
         mobileActions.close()
         memoryDatabase.close()
         bridge.shutdown()
