@@ -346,6 +346,110 @@ public final class GeminiAccess {
         }
     }
 
+    /**
+     * Sends a direct text chat turn to Gemini using the Keystore-stored API key
+     * so standalone Android APK installs do not depend on a local /api/chat server.
+     */
+    public String sendChat(
+        String key,
+        String model,
+        String systemPrompt,
+        JSONArray history,
+        String userMessage,
+        ConnectionObserver observer
+    ) throws Exception {
+        if (key == null || !key.matches("[A-Za-z0-9._-]{20,300}")) {
+            throw new Failure("KEY_FORMAT_INVALID", 0, "Saved Gemini API key is missing or invalid.");
+        }
+        String cleanMessage = userMessage == null ? "" : userMessage.trim();
+        if (cleanMessage.isEmpty() || cleanMessage.length() > 4000) {
+            throw new Failure("INVALID_MESSAGE", 0, "Message must be between 1 and 4000 characters.");
+        }
+        String safeModel = (model != null && model.matches("[A-Za-z0-9._-]{1,100}"))
+            ? model
+            : "gemini-2.5-flash";
+
+        JSONArray contents = new JSONArray();
+        if (history != null) {
+            int start = Math.max(0, history.length() - 12);
+            for (int i = start; i < history.length(); i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item == null) continue;
+                String text = item.optString("text", "").trim();
+                if (text.isEmpty()) continue;
+                String role = item.optBoolean("isUser", true) ? "user" : "model";
+                contents.put(
+                    new JSONObject()
+                        .put("role", role)
+                        .put("parts", new JSONArray().put(new JSONObject().put("text", text)))
+                );
+            }
+        }
+        contents.put(
+            new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject().put("text", cleanMessage)))
+        );
+
+        JSONObject body = new JSONObject().put("contents", contents);
+        if (systemPrompt != null && !systemPrompt.trim().isEmpty()) {
+            body.put(
+                "system_instruction",
+                new JSONObject().put(
+                    "parts",
+                    new JSONArray().put(new JSONObject().put("text", systemPrompt.trim()))
+                )
+            );
+        }
+
+        HttpsURLConnection connection = null;
+        try {
+            String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
+                + safeModel
+                + ":generateContent";
+            connection = connections.open(new URL(endpoint));
+            if (observer != null) observer.opened(connection);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(12_000);
+            connection.setReadTimeout(25_000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("x-goog-api-key", key);
+
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw failure(status, read(connection.getErrorStream(), 65_536));
+            }
+
+            JSONObject resp = new JSONObject(read(connection.getInputStream(), 262_144));
+            JSONArray candidates = resp.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0) {
+                return "I couldn't generate a reply right now. Try asking again.";
+            }
+            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+            JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+            StringBuilder reply = new StringBuilder();
+            if (parts != null) {
+                for (int i = 0; i < parts.length(); i++) {
+                    JSONObject part = parts.optJSONObject(i);
+                    if (part != null && part.has("text")) {
+                        reply.append(part.optString("text", ""));
+                    }
+                }
+            }
+            String resultText = reply.toString().trim();
+            return resultText.isEmpty() ? "I'm here — say that again?" : resultText;
+        } finally {
+            if (connection != null) connection.disconnect();
+            if (observer != null) observer.opened(null);
+        }
+    }
+
     private static String read(InputStream input, int limit) throws IOException {
         if (input == null) return "";
         try (InputStream source = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {

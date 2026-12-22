@@ -49,15 +49,21 @@ import {
   executeParsedNativeCommand,
   getNativeAutonomousTaskState,
   getNativeBridgeState,
+  interruptNativeVoice,
   isAndroidNativeHost,
   parseOfflineNativeCommand,
   saveMoshiPrefsToNative,
+  sendNativeChat,
+  setNativeVoiceMuted,
   startNativeAutonomousTask,
+  startNativeVoicePipeline,
   stopNativeAutonomousTask,
+  stopNativeVoicePipeline,
   subscribeNativeEvent,
   syncMemoriesToNative,
   type AutonomousAgentState,
 } from './bridge/moshiNativeBridge';
+import { MOSHI_CREATOR_PROFILE } from './memory/hiddenCapabilitiesMemory';
 
 interface SpeechRecognitionInstance {
   continuous: boolean;
@@ -161,6 +167,19 @@ export function App() {
   const tryApplyVoiceSettingsRef = useRef<
     (rawText: string, sendFeedbackToLive: boolean) => boolean
   >(() => false);
+  const flushTranscriptsRef = useRef<() => void>(() => {});
+  const nativeVoiceActiveRef = useRef<boolean>(false);
+  const nativeLastErrorRef = useRef<string | null>(null);
+  const nativePendingChatsRef = useRef<
+    Map<
+      string,
+      {
+        resolve: (text: string) => void;
+        reject: (err: Error) => void;
+        timer: number;
+      }
+    >
+  >(new Map());
   const pendingLocalCommandsRef = useRef<
     Map<string, NonNullable<ReturnType<typeof parseCommand>>>
   >(new Map());
@@ -528,10 +547,80 @@ export function App() {
         }
       }
     );
+    const unsubLiveState = subscribeNativeEvent<{ running?: boolean }>(
+      'onLiveServiceState',
+      (payload) => {
+        const running = Boolean(payload.running);
+        nativeVoiceActiveRef.current = running;
+        setIsActive(running);
+        if (running) {
+          nativeLastErrorRef.current = null;
+          setMicPermission('granted');
+          setActivityState('LISTENING');
+          setStatusText('Listening...');
+        } else {
+          setAmplitude(0);
+          setActivityState('IDLE');
+          if (!nativeLastErrorRef.current) {
+            setStatusText('Tap to talk with MOSHI');
+          }
+        }
+      }
+    );
+    const unsubTranscript = subscribeNativeEvent<{
+      speaker?: string;
+      text?: string;
+    }>('onVoiceTranscript', (payload) => {
+      const text = typeof payload.text === 'string' ? payload.text : '';
+      if (!text) return;
+      if (payload.speaker === 'user') {
+        inputBufferRef.current += text;
+        setActivityState('THINKING');
+      } else {
+        outputBufferRef.current += text;
+        setActivityState('SPEAKING');
+      }
+    });
+    const unsubTurn = subscribeNativeEvent('onVoiceTurnComplete', () => {
+      flushTranscriptsRef.current();
+      setActivityState(nativeVoiceActiveRef.current ? 'LISTENING' : 'IDLE');
+    });
+    const unsubVoiceErr = subscribeNativeEvent<{
+      code?: string;
+      message?: string;
+    }>('onVoiceError', (payload) => {
+      const msg = payload.message || payload.code || 'Voice session error.';
+      nativeLastErrorRef.current = msg;
+      nativeVoiceActiveRef.current = false;
+      setIsActive(false);
+      setAmplitude(0);
+      setActivityState('IDLE');
+      setStatusText(`Error: ${msg}`);
+      appendMessage({ text: `Voice error: ${msg}`, isUser: false });
+    });
+    const unsubChat = subscribeNativeEvent<{
+      requestId?: string;
+      ok?: boolean;
+      text?: string;
+      message?: string;
+    }>('onNativeChatResult', (payload) => {
+      const reqId = payload.requestId;
+      if (!reqId) return;
+      const pending = nativePendingChatsRef.current.get(reqId);
+      if (!pending) return;
+      nativePendingChatsRef.current.delete(reqId);
+      window.clearTimeout(pending.timer);
+      if (payload.ok) {
+        pending.resolve(payload.text || "I'm here — say that again?");
+      } else {
+        pending.reject(new Error(payload.message || 'Gemini request failed.'));
+      }
+    });
     const initialAgent = getNativeAutonomousTaskState();
     if (initialAgent) {
       setAgentState(initialAgent);
     }
+    const pendingChats = nativePendingChatsRef.current;
     return () => {
       unsubAmp();
       unsubClear();
@@ -539,6 +628,15 @@ export function App() {
       unsubPerm();
       unsubAction();
       unsubAgent();
+      unsubLiveState();
+      unsubTranscript();
+      unsubTurn();
+      unsubVoiceErr();
+      unsubChat();
+      for (const entry of pendingChats.values()) {
+        window.clearTimeout(entry.timer);
+      }
+      pendingChats.clear();
     };
   }, [appendMessage]);
 
@@ -696,6 +794,10 @@ export function App() {
       appendMessage({ text: outputText, isUser: false });
     }
   }, [appendMessage, runLocalCommand, tryApplyVoiceSettings]);
+
+  useEffect(() => {
+    flushTranscriptsRef.current = flushTranscripts;
+  }, [flushTranscripts]);
 
   // Check API health and mic permission on mount (Android Keystore when running inside APK)
   useEffect(() => {
@@ -861,11 +963,58 @@ export function App() {
     if (isMuted) {
       setIsMuted(false);
       audioEngineRef.current?.setMuted(false);
+      if (isAndroidNativeHost()) {
+        setNativeVoiceMuted(false);
+      }
       setStatusText(isActive ? 'Listening...' : 'Tap to talk with MOSHI');
       return;
     }
 
     const nextActive = !isActive;
+
+    // On standalone Android APK, /ws/live does not exist — use the native Kotlin Live pipeline.
+    if (isAndroidNativeHost()) {
+      if (nextActive) {
+        const nativeState = getNativeBridgeState();
+        if (!nativeState.credential.isConfigured) {
+          setHasApiKey(false);
+          setStatusText('Add your Gemini API key in Config → Android Native Bridge');
+          setActiveSection('SETTINGS');
+          return;
+        }
+        setHasApiKey(true);
+        nativeLastErrorRef.current = null;
+        if (settingsRef.current.soundEffects) {
+          audioEngineRef.current?.playCueTone('activate');
+        }
+        setIsActive(true);
+        setActivityState('LISTENING');
+        setStatusText('Connecting native voice...');
+        const s = settingsRef.current;
+        const ack = startNativeVoicePipeline({
+          modelId: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
+          voiceName: s.voice,
+          voiceStyle: s.voiceStyle,
+          userName: s.userName,
+          personality: s.personality,
+        });
+        if (!ack.ok) {
+          setIsActive(false);
+          setActivityState('IDLE');
+          setStatusText(ack.message || 'Could not start native voice pipeline.');
+        }
+      } else {
+        nativeLastErrorRef.current = null;
+        nativeVoiceActiveRef.current = false;
+        stopNativeVoicePipeline();
+        setIsActive(false);
+        setActivityState('IDLE');
+        setAmplitude(0);
+        setStatusText('Tap to talk with MOSHI');
+      }
+      return;
+    }
+
     setIsActive(nextActive);
 
     if (nextActive) {
@@ -925,7 +1074,11 @@ export function App() {
     if (settingsRef.current.soundEffects) {
       audioEngineRef.current?.playCueTone('halt');
     }
-    liveClientRef.current?.interrupt();
+    if (isAndroidNativeHost()) {
+      interruptNativeVoice();
+    } else {
+      liveClientRef.current?.interrupt();
+    }
     setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
     setStatusText('Interrupted');
   }, []);
@@ -1235,6 +1388,50 @@ export function App() {
       setStatusText('MOSHI is thinking...');
 
       try {
+        if (isAndroidNativeHost()) {
+          const s = settingsRef.current;
+          const memoryLines = memoriesRef.current
+            .slice(0, 12)
+            .map((m) => `- ${m.key}: ${m.value}`)
+            .join('\n');
+          const systemPrompt = [
+            `You are MOSHI, ${s.userName || 'Sir'}'s personal AI voice companion.`,
+            `Personality: ${s.personality}. Speaking style: ${s.voiceStyle}. Language: ${s.preferredLanguage}. Response length: ${s.responseLength}.`,
+            `Creator profile (only mention when asked about your creator/developer): ${MOSHI_CREATOR_PROFILE.handles.join(' / ')} — real name ${MOSHI_CREATOR_PROFILE.realName}, email ${MOSHI_CREATOR_PROFILE.email}, alt names ${MOSHI_CREATOR_PROFILE.alternativeNames.join(', ')}, DOB ${MOSHI_CREATOR_PROFILE.dateOfBirth} (${MOSHI_CREATOR_PROFILE.age}), signature ${MOSHI_CREATOR_PROFILE.devSignature}.`,
+            memoryLines ? `Saved memories:\n${memoryLines}` : '',
+            'Keep replies natural, warm, and concise. Never claim an Android device action ran unless confirmed.',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const reqId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          const replyText = await new Promise<string>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+              nativePendingChatsRef.current.delete(reqId);
+              reject(new Error('Gemini request timed out.'));
+            }, 30000);
+            nativePendingChatsRef.current.set(reqId, { resolve, reject, timer });
+            const ack = sendNativeChat(reqId, {
+              message: trimmed,
+              model: 'gemini-2.5-flash',
+              systemPrompt,
+              history: messages.slice(-12).map((m) => ({
+                isUser: m.isUser,
+                text: m.text,
+              })),
+            });
+            if (!ack.ok) {
+              window.clearTimeout(timer);
+              nativePendingChatsRef.current.delete(reqId);
+              reject(new Error(ack.message || 'Unable to start native chat request.'));
+            }
+          });
+
+          appendMessage({ text: replyText, isUser: false });
+          setStatusText('Tap to talk with MOSHI');
+          return;
+        }
+
         const resp = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1455,6 +1652,9 @@ export function App() {
     const nextMuted = !isMuted;
     setIsMuted(nextMuted);
     audioEngineRef.current?.setMuted(nextMuted);
+    if (isAndroidNativeHost()) {
+      setNativeVoiceMuted(nextMuted);
+    }
     setStatusText(nextMuted ? 'Muted' : 'Listening...');
   };
 

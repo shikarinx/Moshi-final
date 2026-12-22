@@ -265,6 +265,83 @@ class MoshiNativeBridge(
     }
 
     @JavascriptInterface
+    fun sendNativeChat(requestId: String?, payloadJson: String?): String {
+        val reqId = requestId?.trim().orEmpty()
+        if (!reqId.matches(ACTION_ID_PATTERN)) {
+            return errorJson("INVALID_REQUEST_ID", "Invalid chat request ID.")
+        }
+        val raw = payloadJson.orEmpty()
+        if (raw.isBlank() || raw.length > MAX_SYNC_BYTES) {
+            return errorJson("INVALID_PAYLOAD", "Chat payload missing or too large.")
+        }
+        val parsed = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            return errorJson("INVALID_PAYLOAD", "Malformed chat request JSON.")
+        }
+        val message = parsed.optString("message").trim()
+        if (message.isEmpty() || message.length > 4000) {
+            return errorJson("INVALID_MESSAGE", "Message must be between 1 and 4000 characters.")
+        }
+        val read = credentialStore.readApiKey()
+        if (read !is KeystoreCredentialStore.ReadResult.Present) {
+            val code = if (read is KeystoreCredentialStore.ReadResult.Corrupted) "KEY_CORRUPTED" else "KEY_MISSING"
+            val msg = if (read is KeystoreCredentialStore.ReadResult.Corrupted) {
+                read.reason
+            } else {
+                "Add your Gemini API key in Config → Android Native Bridge first."
+            }
+            return errorJson(code, msg)
+        }
+        val model = parsed.optString("model").trim().ifEmpty { activeModelProvider() }
+        val systemPrompt = parsed.optString("systemPrompt")
+        val history = parsed.optJSONArray("history")
+
+        ioExecutor.execute {
+            try {
+                val reply = geminiAccess.sendChat(
+                    read.apiKey,
+                    model,
+                    systemPrompt,
+                    history,
+                    message,
+                    null
+                )
+                emitEvent(
+                    "onNativeChatResult",
+                    JSONObject()
+                        .put("requestId", reqId)
+                        .put("ok", true)
+                        .put("text", reply)
+                )
+            } catch (e: GeminiAccess.Failure) {
+                credentialStore.recordProviderError(
+                    e.code,
+                    clearVerification = e.status == 401 || e.status == 403
+                )
+                emitEvent(
+                    "onNativeChatResult",
+                    JSONObject()
+                        .put("requestId", reqId)
+                        .put("ok", false)
+                        .put("code", e.code)
+                        .put("message", e.message ?: "Gemini request failed.")
+                )
+            } catch (e: Exception) {
+                emitEvent(
+                    "onNativeChatResult",
+                    JSONObject()
+                        .put("requestId", reqId)
+                        .put("ok", false)
+                        .put("code", "NETWORK_ERROR")
+                        .put("message", e.message ?: "Could not reach Gemini.")
+                )
+            }
+        }
+        return JSONObject().put("ok", true).put("pending", true).put("requestId", reqId).toString()
+    }
+
+    @JavascriptInterface
     fun mobileAction(id: String?, name: String?, argsJson: String?): String {
         if (id == null || !id.matches(ACTION_ID_PATTERN)) {
             return errorJson("INVALID_ACTION_ID", "Action ID must match [A-Za-z0-9-]{1,80}.")

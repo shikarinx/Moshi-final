@@ -15,7 +15,8 @@ export type NativeEventName =
   | 'onVoiceTurnComplete'
   | 'onVoiceError'
   | 'onMemoriesCleared'
-  | 'onAgentUpdate';
+  | 'onAgentUpdate'
+  | 'onNativeChatResult';
 
 export interface MoshiNativeState {
   platform: 'android' | 'web';
@@ -85,6 +86,7 @@ interface RawMoshiNativeInterface {
   checkConnection?: (model: string) => string;
   clearKey?: () => string;
   mintLiveToken?: () => string;
+  sendNativeChat?: (requestId: string, payloadJson: string) => string;
   mobileAction?: (id: string, name: string, argsJson: string) => string;
   cancelMobileAction?: (id: string) => string;
   startLiveSession?: () => string;
@@ -237,6 +239,29 @@ export function requestNativeLiveToken(): BridgeAck {
     return { ok: false, code: 'WEB_HOST', message: 'Ephemeral native token minting requires Android host.' };
   }
   return parseAck(host.MoshiNative.mintLiveToken(), 'Native mintLiveToken call failed.');
+}
+
+export function sendNativeChat(
+  requestId: string,
+  payload: {
+    message: string;
+    model?: string;
+    systemPrompt?: string;
+    history?: Array<{ isUser: boolean; text: string }>;
+  }
+): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.sendNativeChat) {
+    return {
+      ok: false,
+      code: 'WEB_HOST',
+      message: 'Native Gemini chat requires the Android APK.',
+    };
+  }
+  return parseAck(
+    host.MoshiNative.sendNativeChat(requestId, JSON.stringify(payload)),
+    'Native chat call failed.'
+  );
 }
 
 export function requestNativeCharacterImport(): BridgeAck {

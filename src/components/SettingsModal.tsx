@@ -19,6 +19,7 @@ import {
   openNativeAppSettings,
   openNativeBatterySettings,
   openNativeOverlaySettings,
+  subscribeNativeEvent,
   type MoshiNativeState,
 } from '../bridge/moshiNativeBridge';
 import {
@@ -106,9 +107,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!androidHost) return;
     const refresh = () => setNativeState(getNativeBridgeState());
+    const unsubCred = subscribeNativeEvent<{
+      ok?: boolean;
+      isVerified?: boolean;
+      message?: string;
+    }>('onCredentialState', (payload) => {
+      refresh();
+      if (payload.ok && payload.isVerified) {
+        setNativeKeyNotice('Key verified and ready.');
+      } else if (payload.ok === false) {
+        setNativeKeyNotice(payload.message || 'Key verification failed.');
+      }
+    });
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      unsubCred();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
