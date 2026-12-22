@@ -394,7 +394,7 @@ class MoshiNativeBridge(
             return errorJson("INVALID_CONFIG", "Malformed voice pipeline configuration JSON.")
         }
         val config = LiveSessionConfig(
-            modelId = parsed.optString("modelId").ifBlank { "models/gemini-2.5-flash-native-audio-preview-12-2025" }.take(120),
+            modelId = parsed.optString("modelId").ifBlank { "models/gemini-4-live" }.take(120),
             voiceName = parsed.optString("voiceName").ifBlank { "Leda" }.take(32),
             voiceStyle = parsed.optString("voiceStyle").ifBlank { "vtuber" }.take(24),
             userName = parsed.optString("userName").ifBlank { "Friend" }.take(40),

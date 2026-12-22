@@ -426,6 +426,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val RECORD_AUDIO_REQUEST = 77
         private const val NOTIF_REQUEST = 79
-        private const val DEFAULT_MODEL = "gemini-2.5-flash"
+        private const val DEFAULT_MODEL = "gemini-4-hydrogen"
     }
 }

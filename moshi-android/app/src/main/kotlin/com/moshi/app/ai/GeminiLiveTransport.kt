@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 data class LiveSessionConfig(
-    val modelId: String = "models/gemini-2.5-flash-native-audio-preview-12-2025",
+    val modelId: String = "models/gemini-4-live",
     val voiceName: String = "Leda",
     val voiceStyle: String = "vtuber",
     val userName: String = "Friend",
@@ -163,6 +163,12 @@ class GeminiLiveTransport(
                     isConnected = false
                     isSetupComplete = false
                     if (gen == connectGeneration.get()) {
+                        if (code != 1000) {
+                            listener.onError(
+                                "LIVE_CLOSED_$code",
+                                reason.ifBlank { "Live session closed by server (code $code)." }
+                            )
+                        }
                         listener.onClosed(reason.ifBlank { "Closed ($code)" })
                     }
                 }
@@ -233,12 +239,10 @@ class GeminiLiveTransport(
         val payload = JSONObject().put(
             "realtime_input",
             JSONObject().put(
-                "media_chunks",
-                JSONArray().put(
-                    JSONObject()
-                        .put("mime_type", "audio/pcm;rate=16000")
-                        .put("data", b64)
-                )
+                "audio",
+                JSONObject()
+                    .put("mime_type", "audio/pcm;rate=16000")
+                    .put("data", b64)
             )
         )
         webSocket?.send(payload.toString())
@@ -289,9 +293,9 @@ class GeminiLiveTransport(
     companion object {
         private const val MAX_PRE_SETUP_CHUNKS = 50
         private const val DIRECT_WS_ENDPOINT =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent"
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val CONSTRAINED_WS_ENDPOINT =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained"
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
 
         @JvmStatic
         fun buildSystemInstruction(

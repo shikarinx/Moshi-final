@@ -381,7 +381,7 @@ export function saveMoshiPrefsToNative(prefsJson: string): BridgeAck {
   return parseAck(host.MoshiNative.saveMoshiPrefsNative(prefsJson), 'Failed to persist moshi_prefs natively.');
 }
 
-export function configureNativeApiKey(apiKey: string, model = 'gemini-2.5-flash'): BridgeAck {
+export function configureNativeApiKey(apiKey: string, model = 'gemini-4-hydrogen'): BridgeAck {
   const host = getHostWindow();
   if (!host?.MoshiNative?.configureKey) {
     return { ok: false, code: 'WEB_HOST', message: 'Android Keystore storage requires Android host.' };
@@ -389,7 +389,7 @@ export function configureNativeApiKey(apiKey: string, model = 'gemini-2.5-flash'
   return parseAck(host.MoshiNative.configureKey(apiKey, model), 'Failed to store Gemini API key.');
 }
 
-export function checkNativeConnection(model = 'gemini-2.5-flash'): BridgeAck {
+export function checkNativeConnection(model = 'gemini-4-hydrogen'): BridgeAck {
   const host = getHostWindow();
   if (!host?.MoshiNative?.checkConnection) {
     return { ok: false, code: 'WEB_HOST', message: 'Connection check requires Android host.' };

@@ -992,7 +992,7 @@ export function App() {
         setStatusText('Connecting native voice...');
         const s = settingsRef.current;
         const ack = startNativeVoicePipeline({
-          modelId: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
+          modelId: 'models/gemini-4-live',
           voiceName: s.voice,
           voiceStyle: s.voiceStyle,
           userName: s.userName,
@@ -1413,7 +1413,7 @@ export function App() {
             nativePendingChatsRef.current.set(reqId, { resolve, reject, timer });
             const ack = sendNativeChat(reqId, {
               message: trimmed,
-              model: 'gemini-2.5-flash',
+              model: 'gemini-4-hydrogen',
               systemPrompt,
               history: messages.slice(-12).map((m) => ({
                 isUser: m.isUser,
