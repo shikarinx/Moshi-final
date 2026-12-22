@@ -5,6 +5,9 @@ export class WebAudioEngine {
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private processorNode: ScriptProcessorNode | null = null;
+  private sinkGainNode: GainNode | null = null;
+  private captureHeartbeatTimer: number | null = null;
+  private receivedCaptureFrame = false;
 
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextStartTime = 0;
@@ -19,12 +22,36 @@ export class WebAudioEngine {
   public onAudioChunk?: (base64Pcm: string) => void;
   public onAmplitudeChanged?: (rms: number) => void;
   public onPlaybackEnded?: () => void;
+  public onCaptureEnded?: () => void;
 
   public lastErrorCode: 'denied' | 'unavailable' | 'busy' | 'error' | null = null;
+  public lastErrorDetail: string | null = null;
+
+  /**
+   * Must be called synchronously inside a user tap/click handler so mobile
+   * Chrome and Android WebView unlock the playback AudioContext before awaits.
+   */
+  public unlockAudio(): void {
+    try {
+      const ctx = this.ensureOutputContext();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => undefined);
+      }
+      const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore if browser blocks before gesture
+    }
+  }
 
   public async startCapture(): Promise<boolean> {
     if (this.isRecording) return true;
     this.lastErrorCode = null;
+    this.lastErrorDetail = null;
+    this.receivedCaptureFrame = false;
 
     if (
       typeof navigator === 'undefined' ||
@@ -61,6 +88,16 @@ export class WebAudioEngine {
         }
       }
 
+      const audioTrack = this.mediaStream.getAudioTracks()[0];
+      if (audioTrack) {
+        audioTrack.onended = () => {
+          if (this.isRecording) {
+            this.stopCapture();
+            this.onCaptureEnded?.();
+          }
+        };
+      }
+
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext })
@@ -73,13 +110,31 @@ export class WebAudioEngine {
       }
 
       if (this.inputCtx.state === 'suspended') {
-        await this.inputCtx.resume();
+        try {
+          await Promise.race([
+            this.inputCtx.resume(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
+          ]);
+        } catch {
+          // fall through to check state below
+        }
+      }
+
+      if (this.inputCtx.state === 'suspended') {
+        try {
+          await this.inputCtx.close();
+        } catch {
+          // ignore
+        }
+        this.inputCtx = new AudioCtx();
+        await this.inputCtx.resume().catch(() => undefined);
       }
 
       this.sourceNode = this.inputCtx.createMediaStreamSource(this.mediaStream);
       this.processorNode = this.inputCtx.createScriptProcessor(2048, 1, 1);
 
       this.processorNode.onaudioprocess = (event: AudioProcessingEvent) => {
+        this.receivedCaptureFrame = true;
         if (!this.isRecording || this.isMuted || this.isSuppressed) return;
 
         const floatSamples = event.inputBuffer.getChannelData(0);
@@ -97,16 +152,32 @@ export class WebAudioEngine {
         this.onAudioChunk?.(base64);
       };
 
+      // Route through a zero-gain sink so onaudioprocess runs without feeding raw mic loopback
+      this.sinkGainNode = this.inputCtx.createGain();
+      this.sinkGainNode.gain.value = 0;
       this.sourceNode.connect(this.processorNode);
-      this.processorNode.connect(this.inputCtx.destination);
+      this.processorNode.connect(this.sinkGainNode);
+      this.sinkGainNode.connect(this.inputCtx.destination);
       this.isRecording = true;
+
+      if (this.captureHeartbeatTimer !== null) {
+        window.clearTimeout(this.captureHeartbeatTimer);
+      }
+      this.captureHeartbeatTimer = window.setTimeout(() => {
+        this.captureHeartbeatTimer = null;
+        if (this.isRecording && !this.receivedCaptureFrame && this.inputCtx) {
+          void this.inputCtx.resume().catch(() => undefined);
+        }
+      }, 2200);
 
       this.ensureOutputContext();
       return true;
     } catch (err: unknown) {
       this.stopCapture();
       const name = err instanceof Error ? err.name : '';
-      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const msg = rawMsg.toLowerCase();
+      this.lastErrorDetail = rawMsg || null;
       if (
         name === 'NotAllowedError' ||
         name === 'PermissionDeniedError' ||
@@ -129,6 +200,15 @@ export class WebAudioEngine {
   public stopCapture(): void {
     this.isRecording = false;
     this.setSuppressed(false);
+    if (this.captureHeartbeatTimer !== null) {
+      window.clearTimeout(this.captureHeartbeatTimer);
+      this.captureHeartbeatTimer = null;
+    }
+    try {
+      this.sinkGainNode?.disconnect();
+    } catch {
+      // ignore
+    }
     try {
       this.processorNode?.disconnect();
     } catch {
@@ -139,8 +219,12 @@ export class WebAudioEngine {
     } catch {
       // ignore
     }
-    this.mediaStream?.getTracks().forEach((track) => track.stop());
+    this.mediaStream?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
     this.mediaStream = null;
+    this.sinkGainNode = null;
     this.processorNode = null;
     this.sourceNode = null;
     if (this.inputCtx) {
@@ -175,6 +259,9 @@ export class WebAudioEngine {
   public queueBase64Pcm24k(base64: string): void {
     try {
       const ctx = this.ensureOutputContext();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => undefined);
+      }
       const float32 = this.base64Pcm16ToFloat32(base64);
       if (float32.length === 0) return;
 
@@ -191,7 +278,7 @@ export class WebAudioEngine {
 
       const now = ctx.currentTime;
       if (this.nextStartTime < now) {
-        this.nextStartTime = now + 0.02;
+        this.nextStartTime = now + 0.04;
       }
 
       source.start(this.nextStartTime);

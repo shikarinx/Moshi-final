@@ -881,6 +881,17 @@ export function App() {
     audioEngine.onPlaybackEnded = () => {
       audioEngine.setSuppressed(false);
       setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
+      if (isActiveRef.current) {
+        setStatusText('Listening...');
+      }
+    };
+
+    audioEngine.onCaptureEnded = () => {
+      isActiveRef.current = false;
+      setIsActive(false);
+      setActivityState('IDLE');
+      setAmplitude(0);
+      setStatusText('Microphone stopped by system — tap mic to resume');
     };
 
     const interceptPendingVoiceSetting = (): boolean => {
@@ -929,16 +940,19 @@ export function App() {
         audioEngine.setSuppressed(true);
         audioEngine.queueBase64Pcm24k(base64Pcm24k);
         setActivityState('SPEAKING');
+        setStatusText('Speaking...');
       },
       onTurnComplete: () => {
         audioEngine.setSuppressed(false);
         flushTranscripts();
         setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
+        setStatusText(isActiveRef.current ? 'Listening...' : 'Connected — Tap to speak');
       },
       onInterrupted: () => {
         audioEngine.clearPlaybackQueue();
         audioEngine.setSuppressed(false);
         setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
+        setStatusText(isActiveRef.current ? 'Listening...' : 'Connected — Tap to speak');
       },
       onError: (errMsg) => {
         pendingLiveConfirmRef.current = null;
@@ -1043,6 +1057,9 @@ export function App() {
       return;
     }
 
+    // Unlock Web Audio playback synchronously inside the user gesture before any await
+    audioEngineRef.current?.unlockAudio();
+    isActiveRef.current = nextActive;
     setIsActive(nextActive);
 
     if (nextActive) {
@@ -1070,15 +1087,23 @@ export function App() {
       const started = await audioEngineRef.current?.startCapture();
       if (!started) {
         const errCode = audioEngineRef.current?.lastErrorCode;
+        const errDetail = audioEngineRef.current?.lastErrorDetail;
         if (errCode === 'unavailable') {
           setMicPermission('unknown');
           setStatusText('No microphone detected — use text chat');
         } else if (errCode === 'busy') {
           setStatusText('Mic busy (Google/Assistant may be recording) — retry or use chat');
+        } else if (errCode === 'error') {
+          setStatusText(
+            errDetail
+              ? `Microphone error: ${errDetail}`
+              : 'Could not start microphone — tap again or use chat'
+          );
         } else {
           setMicPermission('denied');
           setStatusText('Microphone permission denied — allow mic or use text chat');
         }
+        isActiveRef.current = false;
         setIsActive(false);
         setActivityState('IDLE');
         return;
@@ -1087,6 +1112,7 @@ export function App() {
 
       if (hasApiKey === false) {
         setStatusText('Gemini API key missing — check environment secrets');
+        isActiveRef.current = false;
         setIsActive(false);
         setActivityState('IDLE');
         audioEngineRef.current?.stopCapture();
@@ -1713,6 +1739,7 @@ export function App() {
   };
 
   const handleMicPointerDown = () => {
+    audioEngineRef.current?.unlockAudio();
     longPressTriggeredRef.current = false;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTriggeredRef.current = true;
