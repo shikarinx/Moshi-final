@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Moshi" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#060A0F</item>
+        <item name="android:statusBarColor">#060A0F</item>
+        <item name="android:navigationBarColor">#060A0F</item>
+    </style>
+</resources>

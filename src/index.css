@@ -1,0 +1,723 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Maximum Voltage', sans-serif;
+  --font-mono: 'Maximum Voltage', sans-serif;
+  --font-signature: 'Bassy', cursive, sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --moshi-bg: #0c0e13;
+    --moshi-accent: #ff2424;
+    --moshi-accent-rgb: 255, 36, 36;
+    --moshi-secondary: #6e0d14;
+    --moshi-secondary-rgb: 110, 13, 20;
+    --moshi-energy: #ff5e3a;
+    --moshi-energy-rgb: 255, 94, 58;
+
+    /* Semantic ink & surface tokens (auto-paired for light & dark glass themes) */
+    --moshi-text: #f4f6fa;
+    --moshi-text-soft: #cfd5e2;
+    --moshi-muted: #9aa2b4;
+    --moshi-subtle: #788094;
+    --moshi-divider: rgba(255, 255, 255, 0.10);
+    --moshi-surface-tint: rgba(255, 255, 255, 0.055);
+    --moshi-input-bg: rgba(8, 10, 14, 0.56);
+    --moshi-accent-ink: #ffffff;
+
+    /* Glass material layers */
+    --moshi-glass-top: rgba(46, 50, 62, 0.52);
+    --moshi-glass-mid: rgba(16, 18, 25, 0.68);
+    --moshi-glass-bot: rgba(28, 10, 14, 0.62);
+    --moshi-glass-rim: rgba(226, 232, 245, 0.22);
+    --moshi-glass-specular: rgba(255, 255, 255, 0.28);
+    --moshi-glass-shadow: 0 22px 54px rgba(0, 0, 0, 0.58);
+    --moshi-chrome-top: rgba(34, 38, 48, 0.84);
+    --moshi-chrome-bot: rgba(11, 13, 18, 0.92);
+    --moshi-segmented-bg: linear-gradient(180deg, rgba(6, 7, 10, 0.66) 0%, rgba(36, 40, 50, 0.52) 100%);
+    --moshi-grid-line: rgba(215, 224, 242, 0.035);
+    --moshi-blur: 26px;
+  }
+
+  /* 1. SAKURA PETALS — Luminous rose frosted glass (inspired by Sakura UI & blossom branches reference) */
+  html[data-moshi-theme='sakura'] {
+    color-scheme: light;
+    --moshi-bg: #eba8bf;
+    --moshi-text: #3a0f24;
+    --moshi-text-soft: #5c1f3c;
+    --moshi-muted: #7f3959;
+    --moshi-subtle: #964e6f;
+    --moshi-divider: rgba(122, 34, 72, 0.16);
+    --moshi-surface-tint: rgba(255, 255, 255, 0.34);
+    --moshi-input-bg: rgba(255, 255, 255, 0.48);
+    --moshi-accent-ink: #ffffff;
+
+    --moshi-glass-top: rgba(255, 255, 255, 0.48);
+    --moshi-glass-mid: rgba(255, 236, 243, 0.32);
+    --moshi-glass-bot: rgba(255, 214, 229, 0.36);
+    --moshi-glass-rim: rgba(255, 255, 255, 0.68);
+    --moshi-glass-specular: rgba(255, 255, 255, 0.90);
+    --moshi-glass-shadow: 0 22px 54px rgba(138, 36, 78, 0.22);
+    --moshi-chrome-top: rgba(255, 244, 248, 0.72);
+    --moshi-chrome-bot: rgba(255, 222, 235, 0.66);
+    --moshi-segmented-bg: linear-gradient(180deg, rgba(255, 210, 226, 0.44) 0%, rgba(255, 255, 255, 0.46) 100%);
+    --moshi-grid-line: rgba(255, 255, 255, 0.14);
+    --moshi-blur: 30px;
+  }
+
+  /* 2. EMERALD LEAF — Sunlit garden jade frosted glass (inspired by dappled sunlight canopy reference) */
+  html[data-moshi-theme='botanical'] {
+    color-scheme: light;
+    --moshi-bg: #bfe4d3;
+    --moshi-text: #0a2e22;
+    --moshi-text-soft: #1b4b3a;
+    --moshi-muted: #2e6a54;
+    --moshi-subtle: #44826b;
+    --moshi-divider: rgba(14, 82, 58, 0.16);
+    --moshi-surface-tint: rgba(255, 255, 255, 0.34);
+    --moshi-input-bg: rgba(255, 255, 255, 0.48);
+    --moshi-accent-ink: #ffffff;
+
+    --moshi-glass-top: rgba(255, 255, 255, 0.50);
+    --moshi-glass-mid: rgba(226, 248, 237, 0.34);
+    --moshi-glass-bot: rgba(196, 238, 218, 0.38);
+    --moshi-glass-rim: rgba(255, 255, 255, 0.68);
+    --moshi-glass-specular: rgba(255, 255, 255, 0.90);
+    --moshi-glass-shadow: 0 22px 54px rgba(10, 74, 52, 0.18);
+    --moshi-chrome-top: rgba(238, 252, 245, 0.74);
+    --moshi-chrome-bot: rgba(206, 242, 224, 0.68);
+    --moshi-segmented-bg: linear-gradient(180deg, rgba(186, 232, 210, 0.46) 0%, rgba(255, 255, 255, 0.46) 100%);
+    --moshi-grid-line: rgba(255, 255, 255, 0.14);
+    --moshi-blur: 30px;
+  }
+
+  /* 3. GOLDEN FEAST — Sunlit creamy amber frosted glass (bright joyful cloud-like depth + burgers & pizza) */
+  html[data-moshi-theme='diner'] {
+    color-scheme: light;
+    --moshi-bg: #f9d976;
+    --moshi-text: #3a1f04;
+    --moshi-text-soft: #5c330b;
+    --moshi-muted: #7c4a16;
+    --moshi-subtle: #945d22;
+    --moshi-divider: rgba(122, 66, 12, 0.16);
+    --moshi-surface-tint: rgba(255, 255, 255, 0.38);
+    --moshi-input-bg: rgba(255, 252, 240, 0.54);
+    --moshi-accent-ink: #ffffff;
+
+    --moshi-glass-top: rgba(255, 255, 255, 0.54);
+    --moshi-glass-mid: rgba(255, 246, 214, 0.36);
+    --moshi-glass-bot: rgba(255, 226, 152, 0.38);
+    --moshi-glass-rim: rgba(255, 255, 255, 0.74);
+    --moshi-glass-specular: rgba(255, 255, 255, 0.92);
+    --moshi-glass-shadow: 0 22px 54px rgba(154, 78, 8, 0.20);
+    --moshi-chrome-top: rgba(255, 250, 232, 0.78);
+    --moshi-chrome-bot: rgba(255, 232, 168, 0.70);
+    --moshi-segmented-bg: linear-gradient(180deg, rgba(252, 216, 126, 0.48) 0%, rgba(255, 255, 255, 0.50) 100%);
+    --moshi-grid-line: rgba(255, 255, 255, 0.16);
+    --moshi-blur: 30px;
+  }
+
+  /* 4. ULTRON PRIME — Misty overcast gunmetal steel + molten crimson core (inspired by scarf live wallpaper) */
+  html[data-moshi-theme='ultron'] {
+    color-scheme: dark;
+    --moshi-bg: #0c0e13;
+    --moshi-text: #f4f6fa;
+    --moshi-text-soft: #cfd5e2;
+    --moshi-muted: #9aa2b4;
+    --moshi-subtle: #788094;
+    --moshi-divider: rgba(214, 224, 242, 0.11);
+    --moshi-surface-tint: rgba(220, 230, 248, 0.06);
+    --moshi-input-bg: rgba(8, 10, 14, 0.56);
+    --moshi-accent-ink: #ffffff;
+
+    --moshi-glass-top: rgba(52, 57, 70, 0.48);
+    --moshi-glass-mid: rgba(18, 21, 29, 0.66);
+    --moshi-glass-bot: rgba(30, 10, 14, 0.62);
+    --moshi-glass-rim: rgba(226, 232, 245, 0.24);
+    --moshi-glass-specular: rgba(255, 255, 255, 0.30);
+    --moshi-glass-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
+    --moshi-chrome-top: rgba(34, 38, 48, 0.84);
+    --moshi-chrome-bot: rgba(11, 13, 18, 0.92);
+    --moshi-segmented-bg: linear-gradient(180deg, rgba(6, 7, 10, 0.66) 0%, rgba(42, 46, 58, 0.50) 100%);
+    --moshi-grid-line: rgba(215, 224, 242, 0.036);
+    --moshi-blur: 28px;
+  }
+
+  html,
+  body {
+    font-family: 'Maximum Voltage', sans-serif;
+    background-color: var(--moshi-bg);
+    color: var(--moshi-text);
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 360ms ease, color 260ms ease;
+  }
+
+  code,
+  pre {
+    font-family: 'Maximum Voltage', sans-serif;
+  }
+}
+
+.font-signature {
+  font-family: 'Bassy', cursive, sans-serif;
+}
+
+/* Rich luminous layered sky/mist canvases for each theme */
+.moshi-grid-bg {
+  background-color: var(--moshi-bg);
+  background-image:
+    radial-gradient(ellipse 80% 56% at 50% 28%, rgba(var(--moshi-accent-rgb), 0.16) 0%, rgba(var(--moshi-secondary-rgb), 0.12) 48%, transparent 78%),
+    linear-gradient(to right, var(--moshi-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--moshi-grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
+  transition: background-color 360ms ease;
+}
+
+html[data-moshi-theme='sakura'] .moshi-grid-bg {
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 34%, rgba(255, 240, 246, 0.78) 0%, rgba(255, 194, 216, 0.36) 46%, transparent 76%),
+    radial-gradient(circle at 12% 14%, rgba(255, 214, 229, 0.85) 0%, transparent 45%),
+    radial-gradient(circle at 90% 88%, rgba(206, 86, 134, 0.58) 0%, transparent 50%),
+    linear-gradient(142deg, #f3bfd1 0%, #e188a9 52%, #c9628b 100%);
+  background-size: 100% 100%;
+}
+
+html[data-moshi-theme='botanical'] .moshi-grid-bg {
+  background-image:
+    radial-gradient(ellipse 65% 56% at 46% 24%, rgba(246, 255, 232, 0.72) 0%, rgba(167, 243, 208, 0.34) 48%, transparent 78%),
+    radial-gradient(circle at 86% 84%, rgba(15, 118, 110, 0.38) 0%, transparent 52%),
+    radial-gradient(circle at 10% 88%, rgba(22, 101, 52, 0.28) 0%, transparent 48%),
+    linear-gradient(145deg, #d7efe2 0%, #98d3b6 50%, #4d9e82 100%);
+  background-size: 100% 100%;
+}
+
+html[data-moshi-theme='diner'] .moshi-grid-bg {
+  background-image:
+    radial-gradient(ellipse 68% 56% at 50% 24%, rgba(255, 252, 224, 0.82) 0%, rgba(254, 215, 102, 0.36) 46%, transparent 78%),
+    radial-gradient(circle at 14% 86%, rgba(234, 88, 12, 0.24) 0%, transparent 50%),
+    radial-gradient(circle at 88% 12%, rgba(255, 248, 196, 0.74) 0%, transparent 44%),
+    linear-gradient(148deg, #ffefc0 0%, #fbd057 52%, #e89b22 100%);
+  background-size: 100% 100%;
+}
+
+html[data-moshi-theme='ultron'] .moshi-grid-bg {
+  background-image:
+    radial-gradient(ellipse 72% 48% at 50% 34%, rgba(255, 36, 36, 0.22) 0%, rgba(110, 13, 20, 0.16) 42%, transparent 76%),
+    radial-gradient(ellipse 90% 44% at 50% 0%, rgba(148, 163, 184, 0.20) 0%, transparent 62%),
+    radial-gradient(circle at 14% 84%, rgba(255, 94, 58, 0.09) 0%, transparent 42%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.014) 0px,
+      rgba(255, 255, 255, 0.014) 1px,
+      transparent 1px,
+      transparent 12px
+    ),
+    linear-gradient(180deg, #212632 0%, #10131a 46%, #07080b 100%);
+  background-size: 100% 100%;
+}
+
+/* Physical Theme-Aware Frosted Glass Surface System */
+.moshi-glass {
+  background: linear-gradient(
+    148deg,
+    var(--moshi-glass-top) 0%,
+    var(--moshi-glass-mid) 52%,
+    var(--moshi-glass-bot) 100%
+  );
+  backdrop-filter: blur(var(--moshi-blur)) saturate(185%);
+  -webkit-backdrop-filter: blur(var(--moshi-blur)) saturate(185%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 1.5px 0 var(--moshi-glass-specular),
+    inset 0 -1px 0 rgba(var(--moshi-accent-rgb), 0.18),
+    var(--moshi-glass-shadow);
+  transition: background 280ms ease, border-color 280ms ease, box-shadow 280ms ease;
+}
+
+.moshi-glass-subtle {
+  background: linear-gradient(
+    150deg,
+    var(--moshi-surface-tint) 0%,
+    var(--moshi-glass-mid) 100%
+  );
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--moshi-glass-specular),
+    0 8px 22px rgba(0, 0, 0, 0.10);
+}
+
+.moshi-glass-accent {
+  background: linear-gradient(
+    148deg,
+    rgba(var(--moshi-accent-rgb), 0.24) 0%,
+    rgba(var(--moshi-secondary-rgb), 0.18) 58%,
+    var(--moshi-glass-bot) 100%
+  );
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  border: 1px solid rgba(var(--moshi-accent-rgb), 0.56);
+  box-shadow:
+    inset 0 1px 0 var(--moshi-glass-specular),
+    inset 0 -1px 0 rgba(var(--moshi-energy-rgb), 0.24),
+    0 12px 30px rgba(var(--moshi-accent-rgb), 0.18);
+}
+
+/* Smoked/frosted chrome variant without backdrop-filter for crisp HUD adjacent to WebGL */
+.moshi-glass-chrome {
+  background: linear-gradient(
+    155deg,
+    var(--moshi-chrome-top) 0%,
+    var(--moshi-chrome-bot) 100%
+  );
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 1.5px 0 var(--moshi-glass-specular),
+    inset 0 -1px 0 rgba(var(--moshi-accent-rgb), 0.16),
+    var(--moshi-glass-shadow);
+}
+
+.moshi-glass-input {
+  background: var(--moshi-input-bg);
+  color: var(--moshi-text);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.08);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.moshi-glass-input::placeholder {
+  color: var(--moshi-subtle);
+}
+
+.moshi-glass-input:focus {
+  outline: none;
+  border-color: rgba(var(--moshi-accent-rgb), 0.78);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.06),
+    0 0 0 3px rgba(var(--moshi-accent-rgb), 0.18);
+}
+
+/* Luminous refractive glass controls (used in Voice Gender, Voice Profile & Theme deck) */
+.moshi-glass-chamber {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 85% 65% at 15% 0%, var(--moshi-glass-specular) 0%, transparent 62%),
+    radial-gradient(ellipse 75% 70% at 88% 100%, rgba(var(--moshi-accent-rgb), 0.16) 0%, transparent 65%),
+    linear-gradient(150deg, var(--moshi-glass-top) 0%, var(--moshi-glass-mid) 56%, var(--moshi-glass-bot) 100%);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 1.5px 0 var(--moshi-glass-specular),
+    inset 0 -1px 0 rgba(var(--moshi-accent-rgb), 0.20),
+    0 16px 38px rgba(0, 0, 0, 0.16);
+}
+
+.moshi-glass-segmented {
+  background: var(--moshi-segmented-bg);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.10),
+    inset 0 -1px 0 var(--moshi-glass-specular);
+}
+
+.moshi-glass-segment {
+  color: var(--moshi-muted);
+  border: 1px solid transparent;
+  transition: all 180ms ease;
+}
+
+.moshi-glass-segment:hover {
+  color: var(--moshi-text);
+  background: var(--moshi-surface-tint);
+}
+
+.moshi-glass-segment-active {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(
+    145deg,
+    rgba(var(--moshi-energy-rgb), 0.92) 0%,
+    rgba(var(--moshi-accent-rgb), 0.96) 54%,
+    rgba(var(--moshi-secondary-rgb), 0.92) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    0 8px 20px rgba(var(--moshi-accent-rgb), 0.34);
+}
+
+.moshi-glass-control {
+  color: var(--moshi-text);
+  background: linear-gradient(
+    148deg,
+    var(--moshi-surface-tint) 0%,
+    var(--moshi-glass-mid) 100%
+  );
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid var(--moshi-glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--moshi-glass-specular),
+    0 8px 20px rgba(0, 0, 0, 0.08);
+  transition: all 180ms ease;
+}
+
+.moshi-glass-control:hover {
+  border-color: rgba(var(--moshi-accent-rgb), 0.55);
+  box-shadow:
+    inset 0 1px 0 var(--moshi-glass-specular),
+    0 10px 26px rgba(var(--moshi-accent-rgb), 0.16);
+}
+
+.moshi-glass-control-active {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(
+    145deg,
+    rgba(var(--moshi-energy-rgb), 0.88) 0%,
+    rgba(var(--moshi-accent-rgb), 0.94) 55%,
+    rgba(var(--moshi-secondary-rgb), 0.90) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.52),
+    0 12px 28px rgba(var(--moshi-accent-rgb), 0.32);
+  transition: all 180ms ease;
+}
+
+/* Primary pill/button matching Sakura reference PAY button */
+.moshi-primary-cta {
+  color: var(--moshi-accent-ink);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--moshi-energy-rgb), 0.96) 0%,
+    rgba(var(--moshi-accent-rgb), 1) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 10px 26px rgba(var(--moshi-accent-rgb), 0.38);
+}
+
+/* Legacy chamfer classes mapped to clean optical border radii so glass highlights never clip */
+.moshi-chamfer {
+  border-radius: 22px;
+}
+
+.moshi-chamfer-sm {
+  border-radius: 14px;
+}
+
+/* Precision accent scrollbar */
+.moshi-scroll::-webkit-scrollbar,
+.myra-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.moshi-scroll::-webkit-scrollbar-track,
+.myra-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.moshi-scroll::-webkit-scrollbar-thumb,
+.myra-scroll::-webkit-scrollbar-thumb {
+  background: rgba(var(--moshi-accent-rgb), 0.45);
+  border-radius: 999px;
+}
+
+.moshi-scroll::-webkit-scrollbar-thumb:hover,
+.myra-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--moshi-energy-rgb), 0.8);
+}
+
+/* Sleek glass range slider */
+input[type='range'].moshi-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--moshi-divider);
+  outline: none;
+}
+
+input[type='range'].moshi-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--moshi-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 12px rgba(var(--moshi-accent-rgb), 0.65);
+  cursor: pointer;
+}
+
+input[type='range'].moshi-slider::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--moshi-accent);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 12px rgba(var(--moshi-accent-rgb), 0.65);
+  cursor: pointer;
+}
+
+@keyframes moshi-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes moshi-spin-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+/* Ambient multi-depth live wallpaper animations (compositor-only: transform & opacity) */
+@keyframes moshi-petal-fall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(0deg) rotateX(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--p-opacity, 0.72);
+  }
+  42% {
+    transform: translate3d(calc(var(--p-sway, 56px) * 0.8), 40vh, 0) rotate(135deg) rotateX(60deg);
+  }
+  74% {
+    transform: translate3d(calc(var(--p-sway, 56px) * -0.4), 76vh, 0) rotate(250deg) rotateX(150deg);
+    opacity: var(--p-opacity, 0.64);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 110px), 114vh, 0) rotate(365deg) rotateX(220deg);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-leaf-fall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(-22deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--p-opacity, 0.68);
+  }
+  32% {
+    transform: translate3d(var(--p-sway, 52px), 30vh, 0) rotate(28deg);
+  }
+  65% {
+    transform: translate3d(calc(var(--p-sway, 52px) * -0.7), 66vh, 0) rotate(-32deg);
+    opacity: var(--p-opacity, 0.6);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 64px), 114vh, 0) rotate(42deg);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-mote-float {
+  0% {
+    transform: translate3d(0, 10vh, 0) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: var(--p-opacity, 0.55);
+  }
+  75% {
+    opacity: var(--p-opacity, 0.45);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 40px), -26vh, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-food-fall {
+  0% {
+    transform: translate3d(0, -14vh, 0) rotate(0deg) scale(0.96);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--p-opacity, 0.72);
+  }
+  50% {
+    transform: translate3d(var(--p-sway, 28px), 50vh, 0) rotate(145deg) scale(1);
+    opacity: var(--p-opacity, 0.68);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, -24px), 114vh, 0) rotate(295deg) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-ultron-spark {
+  0% {
+    transform: translate3d(0, 108vh, 0) rotate(14deg) scaleY(1);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--p-opacity, 0.72);
+  }
+  70% {
+    opacity: var(--p-opacity, 0.5);
+  }
+  100% {
+    transform: translate3d(var(--p-drift, 86px), -10vh, 0) rotate(18deg) scaleY(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-ultron-ash {
+  0% {
+    transform: translate3d(-10vw, -4vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--p-opacity, 0.52);
+  }
+  80% {
+    opacity: var(--p-opacity, 0.4);
+  }
+  100% {
+    transform: translate3d(42vw, 48vh, 0) rotate(190deg);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-ultron-scan {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.46;
+  }
+  84% {
+    opacity: 0.24;
+  }
+  100% {
+    transform: translate3d(0, 110vh, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-branch-sway {
+  0%, 100% {
+    transform: rotate(0deg) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: rotate(1.6deg) translate3d(4px, 3px, 0);
+  }
+}
+
+.moshi-branch-sway {
+  animation: moshi-branch-sway 9s ease-in-out infinite;
+  transform-origin: top left;
+}
+
+.moshi-branch-sway-br {
+  animation: moshi-branch-sway 11s ease-in-out infinite reverse;
+  transform-origin: bottom right;
+}
+
+.moshi-spin-slow {
+  animation: moshi-spin-slow 5.2s linear infinite;
+}
+
+.moshi-spin-rev {
+  animation: moshi-spin-rev 34s linear infinite;
+}
+
+@keyframes moshi-yinyang-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes moshi-holo-tilt {
+  0%, 100% {
+    transform: perspective(360px) rotateX(10deg) rotateY(-10deg) translate3d(0, 0, 0);
+  }
+  25% {
+    transform: perspective(360px) rotateX(-6deg) rotateY(12deg) translate3d(0, -2.5px, 0);
+  }
+  50% {
+    transform: perspective(360px) rotateX(-12deg) rotateY(-8deg) translate3d(0, 0, 0);
+  }
+  75% {
+    transform: perspective(360px) rotateX(8deg) rotateY(10deg) translate3d(0, 2.5px, 0);
+  }
+}
+
+@keyframes moshi-holo-scan {
+  0% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.55;
+  }
+  82% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes moshi-holo-prism {
+  0% {
+    filter: hue-rotate(0deg) saturate(1.15);
+  }
+  50% {
+    filter: hue-rotate(38deg) saturate(1.35);
+  }
+  100% {
+    filter: hue-rotate(0deg) saturate(1.15);
+  }
+}
+
+.moshi-holo-tilt {
+  animation: moshi-holo-tilt 6.8s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+
+.moshi-holo-scan {
+  animation: moshi-holo-scan 3.4s linear infinite;
+}
+
+.moshi-holo-prism {
+  animation: moshi-holo-prism 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
