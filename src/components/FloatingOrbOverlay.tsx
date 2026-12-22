@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   AccentTone,
@@ -19,6 +19,15 @@ interface FloatingOrbOverlayProps {
   onClose: () => void;
 }
 
+function getDefaultPosition(): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x: 20, y: 120 };
+  const isMobile = window.innerWidth < 768;
+  return {
+    x: Math.max(12, window.innerWidth - 68),
+    y: Math.max(96, window.innerHeight - (isMobile ? 164 : 88)),
+  };
+}
+
 export const FloatingOrbOverlay: React.FC<FloatingOrbOverlayProps> = ({
   characterState,
   amplitude,
@@ -27,7 +36,7 @@ export const FloatingOrbOverlay: React.FC<FloatingOrbOverlayProps> = ({
   onActivate,
   onClose,
 }) => {
-  const [position, setPosition] = useState({ x: 20, y: 88 });
+  const [position, setPosition] = useState(getDefaultPosition);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -35,6 +44,19 @@ export const FloatingOrbOverlay: React.FC<FloatingOrbOverlayProps> = ({
     origY: number;
     moved: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const maxX = Math.max(12, window.innerWidth - 64);
+      const maxY = Math.max(12, window.innerHeight - 64);
+      setPosition((prev) => ({
+        x: Math.min(maxX, Math.max(12, prev.x)),
+        y: Math.min(maxY, Math.max(12, prev.y)),
+      }));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button[data-close-overlay="true"]')) {

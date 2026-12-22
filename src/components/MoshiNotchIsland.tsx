@@ -187,13 +187,10 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
       setManualCollapsed(false);
       return;
     }
-    if (isBusy && !manualCollapsed) {
-      setExpanded(true);
-      setActiveTab('assistant');
-    } else if (!isBusy) {
+    if (!isBusy) {
       setManualCollapsed(false);
     }
-  }, [isBusy, manualCollapsed, pendingConfirmMessage]);
+  }, [isBusy, pendingConfirmMessage]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -264,9 +261,9 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
   const pillCaption = agentState?.running
     ? agentState.caption
     : isBusy
-      ? meta.label
+      ? meta.label.charAt(0) + meta.label.slice(1).toLowerCase()
       : !isOnline
-        ? 'OFFLINE'
+        ? 'Offline'
         : clockText;
 
   return (
@@ -348,10 +345,10 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
             >
               {(
                 [
-                  { id: 'assistant', label: 'CORE' },
-                  { id: 'actions', label: 'OPS' },
-                  { id: 'audio', label: 'AUDIO' },
-                  { id: 'memory', label: 'MEM' },
+                  { id: 'assistant', label: 'Core' },
+                  { id: 'actions', label: 'Actions' },
+                  { id: 'audio', label: 'Audio' },
+                  { id: 'memory', label: 'Memory' },
                 ] as const
               ).map((tab) => {
                 const selected = activeTab === tab.id;
@@ -362,7 +359,7 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex-1 min-h-[30px] px-2 rounded-full text-[10px] font-mono tracking-[0.14em] whitespace-nowrap transition-all cursor-pointer ${
+                    className={`flex-1 min-h-[34px] px-2 rounded-full text-[12px] font-medium whitespace-nowrap transition-all cursor-pointer ${
                       selected
                         ? 'moshi-glass-accent text-[var(--moshi-text)] font-semibold'
                         : 'text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] border border-transparent'
@@ -404,11 +401,11 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <p
-                      className={`text-xs tracking-[0.12em] font-bold ${meta.textClass} truncate`}
+                      className={`text-[13px] font-semibold ${meta.textClass} truncate`}
                     >
-                      MOSHI · {meta.label}
+                      MOSHI · {meta.label.charAt(0) + meta.label.slice(1).toLowerCase()}
                     </p>
-                    <span className="text-[10px] tabular-nums text-[var(--moshi-subtle)] shrink-0">
+                    <span className="text-[11px] tabular-nums text-[var(--moshi-subtle)] shrink-0">
                       {clockText}
                     </span>
                   </div>
@@ -431,15 +428,15 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
               {agentState?.running && (
                 <div className="moshi-glass-accent rounded-2xl p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[var(--moshi-text)] truncate">
+                    <span className="text-[12px] font-medium text-[var(--moshi-text)] truncate">
                       {agentState.caption} · {agentState.step}/{agentState.maxSteps}
                     </span>
                     <button
                       type="button"
                       onClick={() => onStopAgent?.()}
-                      className="px-2.5 py-1 rounded-full bg-[#DC2626]/20 border border-[#DC2626] text-[10px] font-mono uppercase text-[var(--moshi-text)] cursor-pointer shrink-0"
+                      className="px-3 py-1 rounded-full bg-[#DC2626]/20 border border-[#DC2626] text-[11px] font-semibold text-[var(--moshi-text)] cursor-pointer shrink-0"
                     >
-                      HALT
+                      Stop
                     </button>
                   </div>
                   {agentState.awaitingConfirmation && (
@@ -512,15 +509,15 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="moshi-glass-subtle rounded-2xl border-l-2 border-l-[var(--moshi-accent)] px-3.5 py-2.5">
-                  <p className="text-[9px] font-mono tracking-[0.2em] uppercase text-[var(--moshi-accent)] mb-0.5">
+                <div className="moshi-glass-subtle rounded-2xl px-3.5 py-3">
+                  <p className="text-[11px] font-semibold text-[var(--moshi-accent)] mb-1">
                     {latestMessage
                       ? latestMessage.isUser
-                        ? 'YOU'
+                        ? 'You'
                         : 'MOSHI'
-                      : 'COMMAND LINK'}
+                      : 'Ready'}
                   </p>
-                  <p className="text-xs text-[var(--moshi-text-soft)] leading-relaxed line-clamp-3">
+                  <p className="text-[13px] text-[var(--moshi-text-soft)] leading-relaxed line-clamp-3">
                     {latestMessage
                       ? latestMessage.text
                       : 'Speak or type a command — change voice, theme, volume, or control apps.'}
@@ -554,13 +551,13 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                 <button
                   type="button"
                   onClick={onToggleMic}
-                  className={`flex-1 min-h-[40px] px-3 rounded-full text-[11px] font-mono uppercase tracking-[0.14em] flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-h-[42px] px-4 rounded-full text-[13px] font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'moshi-primary-cta'
                       : 'moshi-glass-subtle text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)]'
                   }`}
                 >
-                  <Mic className="w-3.5 h-3.5" />
+                  <Mic className="w-4 h-4" />
                   <span>{isActive ? 'Stop' : 'Speak'}</span>
                 </button>
 
@@ -570,23 +567,23 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                       type="button"
                       onClick={onToggleMute}
                       aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-                      className={`w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all ${
+                      className={`w-[42px] h-[42px] rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-all ${
                         isMuted
                           ? 'bg-amber-500/20 border border-amber-500/70 text-amber-600 dark:text-amber-300'
                           : 'moshi-glass-subtle text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)]'
                       }`}
                     >
                       {isMuted ? (
-                        <MicOff className="w-3.5 h-3.5" />
+                        <MicOff className="w-4 h-4" />
                       ) : (
-                        <Mic className="w-3.5 h-3.5" />
+                        <Mic className="w-4 h-4" />
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={onInterrupt}
                       aria-label="Interrupt response"
-                      className="moshi-glass-subtle w-[40px] h-[40px] rounded-full text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                      className="moshi-glass-subtle w-[42px] h-[42px] rounded-full text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                     </button>
@@ -600,9 +597,9 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                     setExpanded(false);
                     setManualCollapsed(true);
                   }}
-                  className="moshi-glass-subtle min-h-[40px] px-3.5 rounded-full text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.5)] transition-colors cursor-pointer whitespace-nowrap"
+                  className="moshi-glass-subtle min-h-[42px] px-4 rounded-full text-[12px] font-medium text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] hover:border-[rgba(var(--moshi-accent-rgb),0.5)] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Comms
+                  Open chat
                 </button>
               </div>
             </div>
@@ -666,9 +663,9 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                   setExpanded(false);
                   setManualCollapsed(true);
                 }}
-                className="moshi-primary-cta w-full min-h-[38px] rounded-full text-[10px] font-mono uppercase tracking-[0.16em] hover:brightness-110 transition-all cursor-pointer"
+                className="moshi-primary-cta w-full min-h-[42px] rounded-full text-[13px] font-semibold hover:brightness-105 transition-all cursor-pointer"
               >
-                Open Agent Console
+                Open Agent
               </button>
             </div>
           )}
@@ -797,9 +794,9 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                   setExpanded(false);
                   setManualCollapsed(true);
                 }}
-                className="moshi-primary-cta w-full min-h-[38px] rounded-full text-[10px] font-mono uppercase tracking-[0.16em] hover:brightness-110 transition-all cursor-pointer"
+                className="moshi-primary-cta w-full min-h-[42px] rounded-full text-[13px] font-semibold hover:brightness-105 transition-all cursor-pointer"
               >
-                Manage Memory
+                Manage memory
               </button>
             </div>
           )}

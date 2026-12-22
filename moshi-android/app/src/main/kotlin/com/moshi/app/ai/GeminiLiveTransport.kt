@@ -182,7 +182,7 @@ class GeminiLiveTransport(
                         if (code != 1000) {
                             listener.onError(
                                 "LIVE_CLOSED_$code",
-                                reason.ifBlank { "Live session closed by server (code $code)." }
+                                formatCloseError(code, reason)
                             )
                         }
                         listener.onClosed(reason.ifBlank { "Closed ($code)" })
@@ -231,6 +231,22 @@ class GeminiLiveTransport(
             msg.contains("reset") ||
             msg.contains("broken pipe") ||
             msg.contains("eof")
+    }
+
+    private fun formatCloseError(code: Int, reason: String): String {
+        val clean = reason.trim()
+        val lower = clean.lowercase()
+        return when {
+            lower.contains("not found") || lower.contains("not supported") ->
+                "Gemini Live model (${activeConfig.modelId}) is unavailable for this API key."
+            lower.contains("api key") || lower.contains("permission") || code == 1008 ->
+                "Check your Gemini API key permissions in Config → Android Native Bridge."
+            code == 1007 ->
+                clean.ifBlank { "Live session configuration was rejected. Try reconnecting." }
+            code == 1011 ->
+                "Gemini Live hit a temporary server error. Tap mic to reconnect."
+            else -> clean.ifBlank { "Live session closed by server (code $code)." }
+        }
     }
 
     private fun formatConnectionError(t: Throwable, response: Response?): String {

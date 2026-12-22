@@ -12,6 +12,7 @@ export class WebAudioEngine {
   private isRecording = false;
   private isMuted = false;
   private isSuppressed = false;
+  private suppressionWatchdog: number | null = null;
   private outputVolume = 0.85;
   private playbackRate = 1.0;
 
@@ -35,15 +36,30 @@ export class WebAudioEngine {
     }
 
     try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          sampleRate: 16000,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      try {
+        this.mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            sampleRate: 16000,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch (constraintErr: unknown) {
+        const name = constraintErr instanceof Error ? constraintErr.name : '';
+        if (name === 'OverconstrainedError' || name === 'TypeError') {
+          this.mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+        } else {
+          throw constraintErr;
+        }
+      }
 
       const AudioCtx =
         window.AudioContext ||
@@ -112,6 +128,7 @@ export class WebAudioEngine {
 
   public stopCapture(): void {
     this.isRecording = false;
+    this.setSuppressed(false);
     try {
       this.processorNode?.disconnect();
     } catch {
@@ -218,6 +235,24 @@ export class WebAudioEngine {
 
   public setSuppressed(suppressed: boolean): void {
     this.isSuppressed = suppressed;
+    if (this.suppressionWatchdog !== null) {
+      window.clearTimeout(this.suppressionWatchdog);
+      this.suppressionWatchdog = null;
+    }
+    if (suppressed) {
+      // Never leave the mic permanently deaf if a mobile WebView drops source.onended
+      const remainingMs =
+        this.outputCtx && this.nextStartTime > this.outputCtx.currentTime
+          ? Math.min(9000, Math.round((this.nextStartTime - this.outputCtx.currentTime) * 1000) + 1200)
+          : 7000;
+      this.suppressionWatchdog = window.setTimeout(() => {
+        this.suppressionWatchdog = null;
+        if (this.isSuppressed) {
+          this.isSuppressed = false;
+          this.onPlaybackEnded?.();
+        }
+      }, remainingMs);
+    }
   }
 
   public setVolume(percent: number): void {

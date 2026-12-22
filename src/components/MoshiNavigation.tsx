@@ -19,11 +19,11 @@ const NAV_ITEMS: {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'HOME', label: 'CORE', icon: Radio },
-  { id: 'CHAT', label: 'VOICE', icon: Mic },
-  { id: 'MEMORY', label: 'MEMORY', icon: Database },
-  { id: 'AUTOMATION', label: 'AGENT', icon: Cpu },
-  { id: 'SETTINGS', label: 'CONFIG', icon: SlidersHorizontal },
+  { id: 'HOME', label: 'Core', icon: Radio },
+  { id: 'CHAT', label: 'Chat', icon: Mic },
+  { id: 'MEMORY', label: 'Memory', icon: Database },
+  { id: 'AUTOMATION', label: 'Agent', icon: Cpu },
+  { id: 'SETTINGS', label: 'Settings', icon: SlidersHorizontal },
 ];
 
 export const MoshiNavigation: React.FC<MoshiNavigationProps> = ({
@@ -33,24 +33,25 @@ export const MoshiNavigation: React.FC<MoshiNavigationProps> = ({
 }) => {
   return (
     <>
-      {/* Desktop Frosted-Glass Side Rail */}
+      {/* Desktop Floating Detached Circular Icon Rail (Anime-OS Bento Style) */}
       <aside
         aria-label="Primary navigation"
-        className="hidden md:flex md:w-52 md:shrink-0 md:flex-col md:justify-between moshi-glass border-y-0 border-l-0 rounded-none p-4 z-30"
+        className="hidden md:flex md:flex-col md:items-center md:justify-between md:shrink-0 md:w-[88px] py-6 pl-4 pr-2 z-30"
       >
-        <div>
-          <div className="px-2.5 pt-2 pb-6 border-b border-[var(--moshi-divider)] mb-5">
-            <div className="flex items-baseline gap-2">
-              <span className="text-base font-bold tracking-[0.24em] text-[var(--moshi-text)]">
-                MOSHI
-              </span>
-            </div>
-            <p className="text-[9px] font-mono tracking-[0.22em] text-[var(--moshi-muted)] mt-1.5 uppercase">
-              LIQUID-GLASS OS
-            </p>
-          </div>
+        <div className="sticky top-16 moshi-glass-rail rounded-[32px] p-2.5 flex flex-col items-center gap-3">
+          {/* Brand Monogram */}
+          <button
+            type="button"
+            onClick={() => onSelect('HOME')}
+            aria-label="MOSHI Home"
+            className="w-12 h-12 rounded-full moshi-primary-cta flex items-center justify-center text-base italic tracking-wider cursor-pointer transition-transform hover:scale-105 active:scale-95"
+          >
+            M
+          </button>
 
-          <nav className="space-y-1.5">
+          <div className="w-6 h-px bg-[var(--moshi-divider)]" aria-hidden="true" />
+
+          <nav className="flex flex-col items-center gap-2">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeSection === item.id;
@@ -58,46 +59,50 @@ export const MoshiNavigation: React.FC<MoshiNavigationProps> = ({
                 <button
                   key={item.id}
                   type="button"
+                  title={item.label}
+                  aria-label={item.label}
                   onClick={() => onSelect(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`w-full min-h-[42px] px-3.5 rounded-xl flex items-center justify-between text-[11px] font-mono tracking-[0.18em] transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`group relative w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer ${
                     active
-                      ? 'moshi-glass-accent text-[var(--moshi-text)] font-semibold'
+                      ? 'moshi-glass-accent text-[var(--moshi-text)] scale-105 shadow-[0_0_24px_rgba(var(--moshi-accent-rgb),0.4)]'
                       : 'text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] hover:bg-[var(--moshi-surface-tint)] border border-transparent'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        active ? 'text-[var(--moshi-accent)]' : ''
-                      }`}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-2.5 top-1/2 -translate-y-1/2 w-1 h-5 rounded-full bg-[var(--moshi-accent)] shadow-[0_0_12px_var(--moshi-accent)]"
                     />
-                    <span>{item.label}</span>
-                  </span>
+                  )}
+                  <Icon
+                    className={`w-[20px] h-[20px] shrink-0 transition-transform group-hover:scale-110 ${
+                      active ? 'text-[var(--moshi-accent)]' : ''
+                    }`}
+                  />
                   {item.id === 'CHAT' && unreadCount > 0 && (
-                    <span className="text-[10px] font-mono tabular-nums text-[var(--moshi-accent)]">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full moshi-primary-cta text-[9px] flex items-center justify-center tabular-nums">
                       {unreadCount}
                     </span>
                   )}
+                  <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute left-14 px-2.5 py-1 rounded-full moshi-glass-chrome text-[10px] tracking-[0.08em] text-[var(--moshi-text)] whitespace-nowrap shadow-lg">
+                    {item.label}
+                  </span>
                 </button>
               );
             })}
           </nav>
         </div>
-
-        <p className="px-2.5 text-[10px] font-mono tracking-[0.2em] text-[var(--moshi-subtle)] uppercase">
-          VOICE-FIRST
-        </p>
       </aside>
 
-      {/* Mobile Floating Frosted-Glass Bottom Dock */}
+      {/* Mobile Floating Pill Dock (Exact Reference Floating Icon Capsule) */}
       <div
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pointer-events-none"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 px-4 pointer-events-none"
         style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
       >
         <nav
           aria-label="Mobile navigation"
-          className="pointer-events-auto moshi-glass-chrome rounded-2xl max-w-md mx-auto grid grid-cols-5 h-[58px] items-center px-1"
+          className="pointer-events-auto moshi-glass-rail rounded-full max-w-[340px] mx-auto grid grid-cols-5 h-[58px] items-center px-1.5"
         >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -106,22 +111,19 @@ export const MoshiNavigation: React.FC<MoshiNavigationProps> = ({
               <button
                 key={item.id}
                 type="button"
+                aria-label={item.label}
                 onClick={() => onSelect(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`relative min-h-[44px] h-[46px] mx-0.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                className={`relative h-[46px] mx-0.5 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer ${
                   active
-                    ? 'bg-[rgba(var(--moshi-accent-rgb),0.18)] border border-[rgba(var(--moshi-accent-rgb),0.45)] text-[var(--moshi-text)] font-semibold'
-                    : 'text-[var(--moshi-muted)] border border-transparent hover:text-[var(--moshi-text)]'
+                    ? 'moshi-primary-cta shadow-[0_0_20px_rgba(var(--moshi-accent-rgb),0.45)]'
+                    : 'text-[var(--moshi-muted)] hover:text-[var(--moshi-text)]'
                 }`}
               >
-                <Icon
-                  className={`w-[17px] h-[17px] shrink-0 ${
-                    active ? 'text-[var(--moshi-accent)]' : ''
-                  }`}
-                />
-                <span className="text-[9px] font-mono tracking-[0.14em] leading-none">
-                  {item.label}
-                </span>
+                <Icon className="w-[19px] h-[19px] shrink-0" />
+                {item.id === 'CHAT' && unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-white" />
+                )}
               </button>
             );
           })}

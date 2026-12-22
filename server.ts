@@ -19,6 +19,7 @@ import {
   getGeminiApiKey,
   getLiveAi,
   getUpstreamStatusCode,
+  isTransientUpstreamError,
   sanitizeRecentHistory,
 } from './server/aiConfig';
 import {
@@ -327,7 +328,15 @@ async function startServer() {
     let liveSession: Session | null = null;
     let isClosing = false;
     let isSpeaking = false;
+    let speakingWatchdog: NodeJS.Timeout | null = null;
     const bufferedAudio: string[] = [];
+
+    const clearSpeakingWatchdog = () => {
+      if (speakingWatchdog) {
+        clearTimeout(speakingWatchdog);
+        speakingWatchdog = null;
+      }
+    };
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === WebSocket.OPEN) {
@@ -336,6 +345,7 @@ async function startServer() {
     };
 
     const closeSession = () => {
+      clearSpeakingWatchdog();
       if (liveSession) {
         try {
           liveSession.close();
@@ -476,8 +486,23 @@ async function startServer() {
                 ? ThinkingLevel.LOW
                 : undefined;
 
-          try {
-            const session = await getLiveAi().live.connect({
+          const markSpeaking = () => {
+            isSpeaking = true;
+            clearSpeakingWatchdog();
+            speakingWatchdog = setTimeout(() => {
+              if (!isClosing && isSpeaking) {
+                isSpeaking = false;
+                sendJson({ type: 'turnComplete' });
+              }
+            }, 10_000);
+          };
+          const clearSpeaking = () => {
+            isSpeaking = false;
+            clearSpeakingWatchdog();
+          };
+
+          const connectLive = () =>
+            getLiveAi().live.connect({
               model: AI_MODEL_CONFIG.liveModel,
               config: {
                 responseModalities: [Modality.AUDIO],
@@ -502,7 +527,7 @@ async function startServer() {
                   if (content?.modelTurn?.parts) {
                     for (const part of content.modelTurn.parts) {
                       if (part.inlineData?.data) {
-                        isSpeaking = true;
+                        markSpeaking();
                         sendJson({ type: 'audio', data: part.inlineData.data });
                       }
                     }
@@ -523,35 +548,62 @@ async function startServer() {
                   }
 
                   if (content?.interrupted) {
-                    isSpeaking = false;
+                    clearSpeaking();
                     sendJson({ type: 'interrupted' });
                   }
 
                   if (content?.turnComplete) {
-                    isSpeaking = false;
+                    clearSpeaking();
                     sendJson({ type: 'turnComplete' });
                   }
                 },
                 onerror: (err: ErrorEvent) => {
-                  const errMsg = err?.message || 'Gemini Live connection error';
-                  console.error('[MOSHI Live] Upstream error:', errMsg);
-                  sendJson({ type: 'error', message: errMsg });
+                  clearSpeaking();
+                  const readable = extractReadableErrorMessage(
+                    err?.message,
+                    'Gemini Live connection error'
+                  );
+                  console.error('[MOSHI Live] Upstream error:', readable);
+                  sendJson({ type: 'error', message: readable });
                 },
                 onclose: (event: CloseEvent) => {
                   liveSession = null;
-                  isSpeaking = false;
+                  clearSpeaking();
                   if (!isClosing) {
+                    const code = event?.code ?? 1000;
+                    const rawReason = (event?.reason || '').trim();
+                    const friendlyReason =
+                      rawReason ||
+                      (code === 1007
+                        ? 'Live session rejected configuration. Please try again.'
+                        : code === 1011
+                          ? 'Gemini Live hit a temporary server error. Tap mic to reconnect.'
+                          : 'Session closed');
                     sendJson({
                       type: 'closed',
-                      code: event?.code ?? 1000,
-                      reason: event?.reason || 'Session closed',
+                      code,
+                      reason: friendlyReason,
                     });
                   }
                 },
               },
             });
 
+          try {
+            let session;
+            try {
+              session = await connectLive();
+            } catch (firstErr: unknown) {
+              if (!isClosing && isTransientUpstreamError(firstErr)) {
+                await new Promise((r) => setTimeout(r, 450));
+                session = await connectLive();
+              } else {
+                throw firstErr;
+              }
+            }
+
             if (isClosing) {
+              clearSpeakingWatchdog();
               session.close();
               return;
             }
@@ -566,10 +618,16 @@ async function startServer() {
             }
             bufferedAudio.length = 0;
           } catch (err: unknown) {
-            const errMsg =
-              err instanceof Error ? err.message : 'Failed to connect to Gemini Live';
-            console.error('[MOSHI Live] Connect failed:', errMsg);
-            sendJson({ type: 'error', message: errMsg });
+            clearSpeaking();
+            const readable = extractReadableErrorMessage(
+              err,
+              'Failed to connect to Gemini Live'
+            );
+            const friendly = isTransientUpstreamError(err)
+              ? 'Gemini Live is experiencing temporary high demand. Please try again in a moment.'
+              : readable;
+            console.error('[MOSHI Live] Connect failed:', readable);
+            sendJson({ type: 'error', message: friendly });
           }
           return;
         }
@@ -606,8 +664,10 @@ async function startServer() {
         }
 
         if (msg.type === 'interrupt') {
+          const wasSpeaking = isSpeaking;
           isSpeaking = false;
-          if (liveSession) {
+          clearSpeakingWatchdog();
+          if (wasSpeaking && liveSession) {
             try {
               liveSession.sendClientContent({
                 turnComplete: true,

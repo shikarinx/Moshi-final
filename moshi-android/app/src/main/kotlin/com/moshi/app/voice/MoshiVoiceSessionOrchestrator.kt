@@ -35,8 +35,25 @@ class MoshiVoiceSessionOrchestrator(
     private val events: VoiceSessionEvents
 ) {
     private val audioEngine = NativeAudioEngine()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val echoSafetyRunnable = Runnable {
+        if (isSessionActive) {
+            audioEngine.setEchoSuppressed(false)
+            lifecycleCoordinator.update(thinking = false, speaking = false)
+            LiveVoiceService.updateStatus("Listening", null)
+        }
+    }
     private val lastAmplitudeEmitMs = AtomicLong(0L)
     private var transport: GeminiLiveTransport? = null
+
+    private fun armEchoSafetyWatchdog() {
+        mainHandler.removeCallbacks(echoSafetyRunnable)
+        mainHandler.postDelayed(echoSafetyRunnable, 8_000L)
+    }
+
+    private fun clearEchoSafetyWatchdog() {
+        mainHandler.removeCallbacks(echoSafetyRunnable)
+    }
 
     @Volatile
     var isSessionActive: Boolean = false
@@ -70,6 +87,7 @@ class MoshiVoiceSessionOrchestrator(
             geminiAccess = geminiAccess,
             listener = object : GeminiLiveListener {
                 override fun onSetupComplete() {
+                    clearEchoSafetyWatchdog()
                     lifecycleCoordinator.update(
                         online = true,
                         micActive = true,
@@ -84,6 +102,7 @@ class MoshiVoiceSessionOrchestrator(
 
                 override fun onAudioPcm24k(pcmBytes: ByteArray) {
                     audioEngine.setEchoSuppressed(true)
+                    armEchoSafetyWatchdog()
                     lifecycleCoordinator.update(thinking = false, speaking = true)
                     LiveVoiceService.updateStatus("Speaking", null)
                     audioEngine.queuePlaybackPcm24k(pcmBytes)
@@ -101,6 +120,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onInterrupted() {
+                    clearEchoSafetyWatchdog()
                     audioEngine.clearPlaybackQueue()
                     audioEngine.setEchoSuppressed(false)
                     lifecycleCoordinator.update(thinking = false, speaking = false)
@@ -108,6 +128,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onTurnComplete() {
+                    clearEchoSafetyWatchdog()
                     audioEngine.setEchoSuppressed(false)
                     lifecycleCoordinator.update(thinking = false, speaking = false)
                     LiveVoiceService.updateStatus("Listening", null)
@@ -115,6 +136,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onError(code: String, message: String) {
+                    clearEchoSafetyWatchdog()
                     audioEngine.setEchoSuppressed(false)
                     LiveVoiceService.updateStatus("Error", message)
                     events.onSessionError(code, message)
@@ -124,6 +146,7 @@ class MoshiVoiceSessionOrchestrator(
                 }
 
                 override fun onClosed(reason: String) {
+                    clearEchoSafetyWatchdog()
                     stop()
                 }
             }
@@ -143,6 +166,7 @@ class MoshiVoiceSessionOrchestrator(
             }
 
             override fun onAudioSessionError(code: String, message: String) {
+                clearEchoSafetyWatchdog()
                 audioEngine.setEchoSuppressed(false)
                 LiveVoiceService.updateStatus("Error", message)
                 events.onSessionError(code, message)
@@ -172,6 +196,7 @@ class MoshiVoiceSessionOrchestrator(
     }
 
     fun interrupt() {
+        clearEchoSafetyWatchdog()
         audioEngine.clearPlaybackQueue()
         audioEngine.setEchoSuppressed(false)
         transport?.interrupt()
@@ -185,6 +210,7 @@ class MoshiVoiceSessionOrchestrator(
 
     fun stop() {
         if (!isSessionActive && transport == null) return
+        clearEchoSafetyWatchdog()
         isSessionActive = false
         transport?.disconnect()
         transport = null

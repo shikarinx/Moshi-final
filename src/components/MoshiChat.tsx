@@ -70,28 +70,28 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
 
   return (
     <div
-      className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-3 md:py-5 h-[calc(100dvh-3.5rem)] flex flex-col gap-3"
+      className="w-full max-w-4xl mx-auto px-4 sm:px-6 pt-2 md:pt-4 h-[calc(100dvh-3rem)] md:h-[calc(100dvh-3.5rem)] flex flex-col gap-3.5"
       style={{ paddingBottom: 'max(6.2rem, calc(env(safe-area-inset-bottom) + 5.2rem))' }}
     >
-      {/* Smoked-Glass Header */}
-      <header className="moshi-glass rounded-2xl px-4 py-3 flex items-center justify-between gap-4 shrink-0">
+      {/* Editorial Frosted-Glass Header */}
+      <header className="moshi-glass rounded-3xl px-5 py-3.5 flex items-center justify-between gap-4 shrink-0">
         <div className="min-w-0">
-          <h1 className="text-xs font-bold tracking-[0.26em] text-[var(--moshi-text)] uppercase">
-            VOICE &amp; COMMS
+          <h1 className="font-display text-sm sm:text-base font-bold tracking-[0.14em] text-[var(--moshi-text)]">
+            Voice &amp; Chat
           </h1>
-          <p className="text-[11px] text-[var(--moshi-muted)] truncate mt-0.5">
-            <span className={`font-mono tracking-[0.14em] ${meta.textClass}`}>
-              {meta.label}
+          <p className="text-xs text-[var(--moshi-muted)] truncate mt-0.5">
+            <span className={`font-semibold ${meta.textClass}`}>
+              {meta.label.charAt(0) + meta.label.slice(1).toLowerCase()}
             </span>
-            <span className="mx-1.5 text-[var(--moshi-divider)]" aria-hidden="true">
-              /
+            <span className="mx-1.5 text-[var(--moshi-subtle)]" aria-hidden="true">
+              ·
             </span>
             <span>{statusText}</span>
           </p>
         </div>
 
         <span
-          className={`inline-flex items-center gap-1.5 text-[10px] font-mono tracking-[0.16em] uppercase shrink-0 ${
+          className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
             isOnline ? 'text-[var(--moshi-accent)]' : 'text-amber-500'
           }`}
         >
@@ -100,7 +100,7 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
           ) : (
             <WifiOff className="w-3.5 h-3.5" />
           )}
-          <span>{isOnline ? 'LIVE' : 'OFFLINE'}</span>
+          <span>{isOnline ? 'Live' : 'Offline'}</span>
         </span>
       </header>
 
@@ -109,18 +109,18 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
         !deviceState.wifiOn ||
         deviceState.bluetoothOn ||
         deviceState.activeApp) && (
-        <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono tracking-[0.14em] uppercase text-[var(--moshi-muted)] shrink-0 px-1">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--moshi-muted)] shrink-0 px-2">
           {deviceState.activeApp && (
-            <span className="text-[var(--moshi-text)]">APP: {deviceState.activeApp}</span>
+            <span className="text-[var(--moshi-text)] font-medium">App: {deviceState.activeApp}</span>
           )}
-          {deviceState.flashlightOn && <span>TORCH: ON (SIM)</span>}
-          {!deviceState.wifiOn && <span>WI-FI: OFF (SIM)</span>}
-          {deviceState.bluetoothOn && <span>BT: ON (SIM)</span>}
+          {deviceState.flashlightOn && <span>Torch on (preview)</span>}
+          {!deviceState.wifiOn && <span>Wi-Fi off (preview)</span>}
+          {deviceState.bluetoothOn && <span>Bluetooth on (preview)</span>}
         </div>
       )}
 
-      {/* Translucent Smoked-Glass Transcript Panel */}
-      <div className={`${MOSHI_GLASS_PANEL} flex-1 min-h-0 p-3 sm:p-4 flex flex-col`}>
+      {/* Airy Translucent Transcript Panel */}
+      <div className={`${MOSHI_GLASS_PANEL} rounded-3xl flex-1 min-h-0 p-3.5 sm:p-5 flex flex-col`}>
         <ChatFeed
           messages={messages}
           fillHeight
@@ -129,7 +129,7 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
         />
       </div>
 
-      {/* Floating Smoked-Glass Voice Control + Secondary Text Bar */}
+      {/* Floating Voice Control + Rounded Pill Composer */}
       <div className="shrink-0 space-y-2.5">
         <div className="moshi-glass rounded-full px-4 py-2 flex items-center justify-center gap-3.5 max-w-md mx-auto w-full">
           {isActive && (
@@ -137,7 +137,7 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
               type="button"
               onClick={onToggleMute}
               aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-11 h-11 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
                 isMuted
                   ? 'bg-amber-500/20 border-amber-500/70 text-amber-600 dark:text-amber-300'
                   : 'bg-[var(--moshi-surface-tint)] border-[var(--moshi-divider)] text-[var(--moshi-text)] hover:border-[var(--moshi-accent)]'
@@ -194,27 +194,27 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
               type="button"
               onClick={onInterrupt}
               aria-label="Interrupt MOSHI"
-              className="w-10 h-10 rounded-full bg-[var(--moshi-surface-tint)] border border-[var(--moshi-divider)] text-[var(--moshi-text)] hover:border-[var(--moshi-accent)] hover:text-[var(--moshi-accent)] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-11 h-11 rounded-full bg-[var(--moshi-surface-tint)] border border-[var(--moshi-divider)] text-[var(--moshi-text)] hover:border-[var(--moshi-accent)] hover:text-[var(--moshi-accent)] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
             </button>
           )}
         </div>
 
-        {/* Secondary Text Input */}
-        <form onSubmit={onSendText} className="moshi-glass rounded-2xl p-1.5 flex items-center gap-2">
+        {/* Clean Rounded Text Composer */}
+        <form onSubmit={onSendText} className="moshi-glass rounded-full p-1.5 pl-4 flex items-center gap-2">
           <input
             type="text"
             value={textInput}
             onChange={(e) => onTextChange(e.target.value)}
-            placeholder="Secondary text input — message or command MOSHI..."
-            className="flex-1 min-w-0 min-h-[40px] px-3 bg-transparent text-xs text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)] focus:outline-none"
+            placeholder="Message or command MOSHI..."
+            className="flex-1 min-w-0 min-h-[42px] bg-transparent text-sm text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)] focus:outline-none"
           />
           <button
             type="submit"
             disabled={!textInput.trim() || isSendingText}
             aria-label="Send message"
-            className="moshi-primary-cta min-w-[40px] min-h-[40px] rounded-xl disabled:opacity-35 flex items-center justify-center transition-opacity cursor-pointer shrink-0"
+            className="moshi-primary-cta w-[42px] h-[42px] rounded-full disabled:opacity-35 flex items-center justify-center transition-opacity cursor-pointer shrink-0"
           >
             <Send className="w-4 h-4" />
           </button>

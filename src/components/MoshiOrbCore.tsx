@@ -1494,24 +1494,6 @@ export const MoshiOrbCore: React.FC<MoshiOrbCoreProps> = ({
           </button>
         )}
       </div>
-
-      <div className="mt-1 flex flex-col items-center gap-0.5 pointer-events-none">
-        <div className="flex items-center gap-2">
-          <span
-            className="w-1.5 h-1.5 rounded-full"
-            style={{
-              backgroundColor: activePalette.primaryHex,
-              boxShadow: `0 0 8px ${activePalette.primaryHex}`,
-            }}
-          />
-          <span className="text-[11px] font-mono tracking-[0.34em] uppercase text-[var(--moshi-text)] font-semibold">
-            {caption ? caption : stateMeta.label}
-          </span>
-        </div>
-        <span className="text-[9px] font-mono tracking-[0.24em] uppercase text-[var(--moshi-muted)]">
-          DRAG TO SPIN 3D
-        </span>
-      </div>
     </div>
   );
 };

@@ -52,7 +52,31 @@ export class GeminiLiveBridgeClient {
   private isSpeaking = false;
   private manualDisconnect = false;
   private keepaliveTimer: number | null = null;
+  private speakingWatchdogTimer: number | null = null;
   private audioBuffer: string[] = [];
+
+  private markSpeaking(): void {
+    this.isSpeaking = true;
+    this.clearSpeakingWatchdog();
+    this.speakingWatchdogTimer = window.setTimeout(() => {
+      if (this.isSpeaking) {
+        this.isSpeaking = false;
+        this.callbacks.onTurnComplete?.();
+      }
+    }, 8500);
+  }
+
+  private clearSpeaking(): void {
+    this.isSpeaking = false;
+    this.clearSpeakingWatchdog();
+  }
+
+  private clearSpeakingWatchdog(): void {
+    if (this.speakingWatchdogTimer !== null) {
+      window.clearTimeout(this.speakingWatchdogTimer);
+      this.speakingWatchdogTimer = null;
+    }
+  }
 
   public setCallbacks(callbacks: GeminiLiveCallbacks): void {
     this.callbacks = callbacks;
@@ -65,7 +89,7 @@ export class GeminiLiveBridgeClient {
 
     this.manualDisconnect = false;
     this.isSetupComplete = false;
-    this.isSpeaking = false;
+    this.clearSpeaking();
     this.audioBuffer = [];
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -107,7 +131,7 @@ export class GeminiLiveBridgeClient {
           }
           case 'audio': {
             if (msg.data) {
-              this.isSpeaking = true;
+              this.markSpeaking();
               this.callbacks.onAudioData?.(msg.data);
             }
             break;
@@ -125,24 +149,24 @@ export class GeminiLiveBridgeClient {
             break;
           }
           case 'turnComplete': {
-            this.isSpeaking = false;
+            this.clearSpeaking();
             this.callbacks.onTurnComplete?.();
             break;
           }
           case 'interrupted': {
-            this.isSpeaking = false;
+            this.clearSpeaking();
             this.callbacks.onInterrupted?.();
             break;
           }
           case 'error': {
-            this.isSpeaking = false;
+            this.clearSpeaking();
             this.callbacks.onError?.(msg.message || 'Unknown Gemini Live error');
             break;
           }
           case 'closed': {
             this.isConnected = false;
             this.isSetupComplete = false;
-            this.isSpeaking = false;
+            this.clearSpeaking();
             this.callbacks.onDisconnected?.(msg.reason);
             break;
           }
@@ -155,14 +179,15 @@ export class GeminiLiveBridgeClient {
     ws.onerror = () => {
       this.isConnected = false;
       this.isSetupComplete = false;
-      this.callbacks.onError?.('WebSocket connection error');
+      this.clearSpeaking();
+      this.callbacks.onError?.('Voice connection failed — check your network and try again.');
     };
 
     ws.onclose = () => {
       this.stopKeepalive();
+      this.clearSpeaking();
       this.isConnected = false;
       this.isSetupComplete = false;
-      this.isSpeaking = false;
       this.ws = null;
       if (!this.manualDisconnect) {
         this.callbacks.onDisconnected?.('Connection closed');
@@ -192,7 +217,7 @@ export class GeminiLiveBridgeClient {
   }
 
   public interrupt(): void {
-    this.isSpeaking = false;
+    this.clearSpeaking();
     if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'interrupt' }));
   }
@@ -200,9 +225,9 @@ export class GeminiLiveBridgeClient {
   public disconnect(): void {
     this.manualDisconnect = true;
     this.stopKeepalive();
+    this.clearSpeaking();
     this.isConnected = false;
     this.isSetupComplete = false;
-    this.isSpeaking = false;
     this.audioBuffer = [];
     if (this.ws) {
       if (this.ws.readyState === WebSocket.OPEN) {
