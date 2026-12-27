@@ -142,44 +142,64 @@ public final class GeminiAccess {
             throw new Failure("MODEL_FORMAT_INVALID", 0, "Enter a valid Gemini model identifier.");
         }
 
-        HttpsURLConnection connection = null;
-        try {
-            connection = connections.open(new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model));
-            if (observer != null) observer.opened(connection);
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod("GET");
-            connection.setConnectTimeout(10_000);
-            connection.setReadTimeout(12_000);
-            connection.setRequestProperty("Accept", "application/json");
-            connection.setRequestProperty("x-goog-api-key", key);
+        String[] candidatesOrder = "gemini-4-hydrogen".equals(model)
+            ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
+            : new String[]{model, "gemini-4-hydrogen", "gemini-helium"};
 
-            int status = connection.getResponseCode();
-            if (status < 200 || status >= 300) {
-                throw failure(status, read(connection.getErrorStream(), 65_536));
-            }
+        Failure lastNotFound = null;
+        for (String candidateModel : candidatesOrder) {
+            HttpsURLConnection connection = null;
+            try {
+                connection = connections.open(new URL("https://generativelanguage.googleapis.com/v1beta/models/" + candidateModel));
+                if (observer != null) observer.opened(connection);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(12_000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("x-goog-api-key", key);
 
-            JSONObject metadata = new JSONObject(read(connection.getInputStream(), 65_536));
-            JSONArray methods = metadata.optJSONArray("supportedGenerationMethods");
-            boolean supported = false;
-            if (methods != null) {
-                for (int i = 0; i < methods.length(); i++) {
-                    if ("generateContent".equals(methods.optString(i))) {
-                        supported = true;
-                        break;
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    Failure f = failure(status, read(connection.getErrorStream(), 65_536));
+                    if (status == 404) {
+                        lastNotFound = new Failure(
+                            f.code,
+                            status,
+                            "Model '" + candidateModel + "' not found for your key."
+                        );
+                        continue;
+                    }
+                    throw f;
+                }
+
+                JSONObject metadata = new JSONObject(read(connection.getInputStream(), 65_536));
+                JSONArray methods = metadata.optJSONArray("supportedGenerationMethods");
+                boolean supported = false;
+                if (methods != null) {
+                    for (int i = 0; i < methods.length(); i++) {
+                        if ("generateContent".equals(methods.optString(i))) {
+                            supported = true;
+                            break;
+                        }
                     }
                 }
+                if (!supported) {
+                    throw new Failure(
+                        "MODEL_CHAT_UNSUPPORTED",
+                        200,
+                        "This model does not support generateContent chat requests."
+                    );
+                }
+                return;
+            } finally {
+                if (connection != null) connection.disconnect();
+                if (observer != null) observer.opened(null);
             }
-            if (!supported) {
-                throw new Failure(
-                    "MODEL_CHAT_UNSUPPORTED",
-                    200,
-                    "This model does not support generateContent chat requests."
-                );
-            }
-        } finally {
-            if (connection != null) connection.disconnect();
-            if (observer != null) observer.opened(null);
         }
+        throw lastNotFound != null
+            ? lastNotFound
+            : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini text model found for your key.");
     }
 
     /**

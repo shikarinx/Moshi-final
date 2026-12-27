@@ -51,6 +51,7 @@ import {
   getNativeBridgeState,
   interruptNativeVoice,
   isAndroidNativeHost,
+  openNativeAppSettings,
   parseOfflineNativeCommand,
   saveMoshiPrefsToNative,
   sendNativeChat,
@@ -104,6 +105,24 @@ const SENSITIVE_LOCAL_COMMANDS = new Set([
   'PRIME_CALL',
   'PRIME_MSG',
 ]);
+
+const KEY_FAILURE_CODES = new Set([
+  'KEY_MISSING',
+  'KEY_FORMAT_INVALID',
+  'API_KEY_INVALID',
+  'KEY_CORRUPTED',
+  'KEY_EXPIRED',
+]);
+
+async function parseJsonSafely<T>(resp: Response): Promise<T | null> {
+  const raw = await resp.text();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
 
 export function App() {
   const initialStorage = useMemo(() => loadSettingsWithMeta(), []);
@@ -369,11 +388,43 @@ export function App() {
 
   const scheduleLiveReconnect = useCallback(
     (next: MoshiSettings) => {
+      if (isAndroidNativeHost()) {
+        if (!nativeVoiceActiveRef.current) return;
+        if (liveReconnectTimerRef.current !== null) {
+          window.clearTimeout(liveReconnectTimerRef.current);
+        }
+        setStatusText('Switching voice...');
+        nativeVoiceSetupCompleteRef.current = false;
+        stopNativeVoicePipeline();
+        liveReconnectTimerRef.current = window.setTimeout(() => {
+          liveReconnectTimerRef.current = null;
+          const liveConfig = buildLiveSessionConfig(next);
+          const ack = startNativeVoicePipeline({
+            modelId: 'models/gemini-4-live',
+            voiceName: liveConfig.voice,
+            voiceStyle: liveConfig.voiceStyle,
+            userName: liveConfig.userName,
+            personality: liveConfig.personality,
+            preferredLanguage: liveConfig.preferredLanguage,
+            responseLength: liveConfig.responseLength,
+            speechRate: liveConfig.speechRate,
+            recentHistory: liveConfig.recentHistory,
+          });
+          if (!ack.ok) {
+            setIsActive(false);
+            setActivityState('IDLE');
+            setStatusText(ack.message || 'Could not reconnect native voice.');
+          }
+        }, 320);
+        return;
+      }
+
       const client = liveClientRef.current;
       if (!client || !client.isConnected) return;
       if (liveReconnectTimerRef.current !== null) {
         window.clearTimeout(liveReconnectTimerRef.current);
       }
+      setStatusText('Switching voice...');
       client.disconnect();
       liveReconnectTimerRef.current = window.setTimeout(() => {
         liveReconnectTimerRef.current = null;
@@ -429,11 +480,14 @@ export function App() {
       if (!resolution.matched) return false;
 
       const hasChanges = Object.keys(resolution.patch).length > 0;
+      const isLiveConnected = isAndroidNativeHost()
+        ? nativeVoiceActiveRef.current
+        : Boolean(liveClientRef.current?.isConnected);
       const shouldConfirmOnReconnect =
         sendFeedbackToLive &&
         hasChanges &&
         resolution.requiresLiveReconnect &&
-        Boolean(liveClientRef.current?.isConnected);
+        isLiveConnected;
 
       if (shouldConfirmOnReconnect) {
         // Cut off any stale refusal audio from the old voice session before reconnecting.
@@ -467,12 +521,14 @@ export function App() {
       if (
         sendFeedbackToLive &&
         !resolution.requiresLiveReconnect &&
-        liveClientRef.current?.isSetupComplete &&
         resolution.summary
       ) {
-        liveClientRef.current.sendText(
-          `Confirm briefly to the user: ${resolution.summary} Never say you cannot change settings.`
-        );
+        const feedback = `Confirm briefly to the user: ${resolution.summary} Never say you cannot change settings.`;
+        if (isAndroidNativeHost() && nativeVoiceSetupCompleteRef.current) {
+          sendNativeVoiceText(feedback);
+        } else if (liveClientRef.current?.isSetupComplete) {
+          liveClientRef.current.sendText(feedback);
+        }
       }
       return true;
     },
@@ -502,8 +558,14 @@ export function App() {
         }
       }
     );
+    const unsubReady = subscribeNativeEvent('onNativeReady', () => {
+      const nativeState = getNativeBridgeState();
+      setHasApiKey(nativeState.credential.isConfigured);
+      setMicPermission(nativeState.permissions.recordAudio ? 'granted' : 'prompt');
+    });
     const unsubCred = subscribeNativeEvent<{
       ok?: boolean;
+      code?: string;
       isConfigured?: boolean;
       isVerified?: boolean;
       message?: string;
@@ -511,9 +573,18 @@ export function App() {
       if (payload.ok && payload.isVerified) {
         setHasApiKey(true);
         setStatusText('Tap to talk with MOSHI');
-      } else if (payload.ok === false && payload.message) {
-        setHasApiKey(false);
-        setStatusText(payload.message);
+      } else if (payload.ok === false) {
+        const isKeyFailure =
+          payload.isConfigured === false ||
+          (typeof payload.code === 'string' && KEY_FAILURE_CODES.has(payload.code));
+        if (isKeyFailure) {
+          setHasApiKey(false);
+        } else {
+          setHasApiKey(getNativeBridgeState().credential.isConfigured);
+        }
+        if (payload.message) {
+          setStatusText(payload.message);
+        }
       }
     });
     const unsubPerm = subscribeNativeEvent<{
@@ -566,6 +637,15 @@ export function App() {
           setMicPermission('granted');
           setActivityState('LISTENING');
           setStatusText(setupReady ? 'Listening...' : 'Connecting native voice...');
+          if (setupReady && pendingLiveConfirmRef.current) {
+            const pendingConfirm = pendingLiveConfirmRef.current;
+            pendingLiveConfirmRef.current = null;
+            window.setTimeout(() => {
+              if (nativeVoiceSetupCompleteRef.current) {
+                sendNativeVoiceText(pendingConfirm);
+              }
+            }, 120);
+          }
         } else {
           setAmplitude(0);
           setActivityState('IDLE');
@@ -601,10 +681,15 @@ export function App() {
       nativeLastErrorRef.current = msg;
       nativeVoiceActiveRef.current = false;
       nativeVoiceSetupCompleteRef.current = false;
+      pendingLiveConfirmRef.current = null;
+      suppressCurrentLiveTurnRef.current = false;
       setIsActive(false);
       setAmplitude(0);
       setActivityState('IDLE');
       setStatusText(`Error: ${msg}`);
+      if (payload.code === 'MIC_PERMISSION_REQUIRED' || payload.code === 'PERMISSION_DENIED') {
+        setMicPermission('denied');
+      }
       appendMessage({ text: `Voice error: ${msg}`, isUser: false });
     });
     const unsubChat = subscribeNativeEvent<{
@@ -633,6 +718,7 @@ export function App() {
     return () => {
       unsubAmp();
       unsubClear();
+      unsubReady();
       unsubCred();
       unsubPerm();
       unsubAction();
@@ -686,8 +772,12 @@ export function App() {
           if (status === 'permission_required') {
             setActiveSection('SETTINGS');
           }
-          if (sendFeedbackToLive && liveClientRef.current?.isSetupComplete) {
-            liveClientRef.current.sendText(reply);
+          if (sendFeedbackToLive) {
+            if (nativeVoiceSetupCompleteRef.current) {
+              sendNativeVoiceText(reply);
+            } else if (liveClientRef.current?.isSetupComplete) {
+              liveClientRef.current.sendText(reply);
+            }
           }
           return true;
         }
@@ -943,10 +1033,12 @@ export function App() {
         setStatusText('Speaking...');
       },
       onTurnComplete: () => {
-        audioEngine.setSuppressed(false);
         flushTranscripts();
-        setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
-        setStatusText(isActiveRef.current ? 'Listening...' : 'Connected — Tap to speak');
+        if (!audioEngine.hasPendingPlayback()) {
+          audioEngine.setSuppressed(false);
+          setActivityState(isActiveRef.current ? 'LISTENING' : 'IDLE');
+          setStatusText(isActiveRef.current ? 'Listening...' : 'Connected — Tap to speak');
+        }
       },
       onInterrupted: () => {
         audioEngine.clearPlaybackQueue();
@@ -1031,13 +1123,17 @@ export function App() {
         setIsActive(true);
         setActivityState('LISTENING');
         setStatusText('Connecting native voice...');
-        const s = settingsRef.current;
+        const liveConfig = buildLiveSessionConfig(settingsRef.current);
         const ack = startNativeVoicePipeline({
           modelId: 'models/gemini-4-live',
-          voiceName: s.voice,
-          voiceStyle: s.voiceStyle,
-          userName: s.userName,
-          personality: s.personality,
+          voiceName: liveConfig.voice,
+          voiceStyle: liveConfig.voiceStyle,
+          userName: liveConfig.userName,
+          personality: liveConfig.personality,
+          preferredLanguage: liveConfig.preferredLanguage,
+          responseLength: liveConfig.responseLength,
+          speechRate: liveConfig.speechRate,
+          recentHistory: liveConfig.recentHistory,
         });
         if (!ack.ok) {
           setIsActive(false);
@@ -1135,7 +1231,7 @@ export function App() {
           : 'Tap to talk with MOSHI'
       );
     }
-  }, [connectLiveIfNeeded, hasApiKey, isActive, isMuted, isOnline, isSleeping]);
+  }, [buildLiveSessionConfig, connectLiveIfNeeded, hasApiKey, isActive, isMuted, isOnline, isSleeping]);
 
   const handleInterrupt = useCallback(() => {
     audioEngineRef.current?.clearPlaybackQueue();
@@ -1382,7 +1478,7 @@ export function App() {
             memories: memoriesRef.current,
           }),
         });
-        const data = (await resp.json()) as {
+        const data = await parseJsonSafely<{
           toolName?: string;
           status?: ToolExecutionSummary['status'];
           executionMode?: ToolExecutionSummary['executionMode'];
@@ -1393,9 +1489,11 @@ export function App() {
           openSettings?: boolean;
           deviceStatePatch?: Partial<DeviceState>;
           memoryPatches?: MemoryPatch[];
-        };
-        if (!resp.ok) {
-          throw new Error(data.error || data.message || 'Confirmation failed');
+        }>(resp);
+        if (!resp.ok || !data) {
+          throw new Error(
+            data?.error || data?.message || `Confirmation failed (${resp.status})`
+          );
         }
         if (data.deviceStatePatch) {
           setDeviceState((prev) => ({ ...prev, ...data.deviceStatePatch }));
@@ -1515,7 +1613,7 @@ export function App() {
               message: trimmed,
               model: 'gemini-4-hydrogen',
               systemPrompt,
-              history: messages.slice(-12).map((m) => ({
+              history: messagesRef.current.slice(-12).map((m) => ({
                 isUser: m.isUser,
                 text: m.text,
               })),
@@ -1566,13 +1664,13 @@ export function App() {
             reducedMotion: settingsRef.current.reducedMotion,
             overlayEnabled: settingsRef.current.overlayEnabled,
             wakeWordEnabled: settingsRef.current.wakeWordEnabled,
-            history: messages.slice(-12),
+            history: messagesRef.current.slice(-12),
             primeContacts: settingsRef.current.primeContacts,
             deviceState: deviceStateRef.current,
             memories: memoriesRef.current,
           }),
         });
-        const data = (await resp.json()) as {
+        const data = await parseJsonSafely<{
           text?: string;
           error?: string;
           toolResults?: ToolExecutionSummary[];
@@ -1583,9 +1681,9 @@ export function App() {
           actionUrl?: string;
           actionLabel?: string;
           openSettings?: boolean;
-        };
-        if (!resp.ok) {
-          throw new Error(data.error || 'Request failed');
+        }>(resp);
+        if (!resp.ok || !data) {
+          throw new Error(data?.error || `Request failed (${resp.status})`);
         }
         if (data.deviceStatePatch) {
           setDeviceState((prev) => ({ ...prev, ...data.deviceStatePatch }));
@@ -1635,7 +1733,6 @@ export function App() {
       applySettingsPatch,
       isOnline,
       isSendingText,
-      messages,
       runLocalCommand,
       tryApplyVoiceSettings,
     ]
@@ -1721,6 +1818,17 @@ export function App() {
   }, []);
 
   const handleRequestMic = async () => {
+    if (isAndroidNativeHost()) {
+      const nativeState = getNativeBridgeState();
+      if (nativeState.permissions.recordAudio) {
+        setMicPermission('granted');
+        setStatusText('Microphone ready — tap mic to talk');
+        return;
+      }
+      openNativeAppSettings();
+      setStatusText('Allow Microphone permission in Android Settings');
+      return;
+    }
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||

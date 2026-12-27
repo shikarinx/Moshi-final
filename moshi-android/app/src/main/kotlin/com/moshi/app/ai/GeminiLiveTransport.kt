@@ -21,7 +21,11 @@ data class LiveSessionConfig(
     val voiceName: String = "Leda",
     val voiceStyle: String = "vtuber",
     val userName: String = "Friend",
-    val personality: String = "gf"
+    val personality: String = "gf",
+    val preferredLanguage: String = "hinglish",
+    val responseLength: String = "concise",
+    val speechRate: Double = 1.0,
+    val recentHistory: String = ""
 )
 
 sealed class LiveServerEvent {
@@ -136,7 +140,14 @@ class GeminiLiveTransport(
                     }
                     isConnecting = false
                     isConnected = true
-                    webSocket.send(buildSetupPayload(activeConfig))
+                    val sent = webSocket.send(buildSetupPayload(activeConfig))
+                    if (!sent) {
+                        isConnected = false
+                        listener.onError(
+                            "LIVE_SETUP_FAILED",
+                            "Failed to send Gemini Live setup payload."
+                        )
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -196,11 +207,12 @@ class GeminiLiveTransport(
                     isSetupComplete = false
                     if (isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                         reconnectAttempts++
+                        val backoffMs = if (reconnectAttempts == 1) 600L else 1500L
                         val retryGen = gen
                         isConnecting = true
                         connectExecutor.execute {
                             try {
-                                Thread.sleep(600L)
+                                Thread.sleep(backoffMs)
                             } catch (_: InterruptedException) {
                                 return@execute
                             }
@@ -357,7 +369,7 @@ class GeminiLiveTransport(
 
     companion object {
         private const val MAX_PRE_SETUP_CHUNKS = 50
-        private const val MAX_RECONNECT_ATTEMPTS = 1
+        private const val MAX_RECONNECT_ATTEMPTS = 2
         private const val DIRECT_WS_ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         private const val CONSTRAINED_WS_ENDPOINT =
@@ -367,7 +379,11 @@ class GeminiLiveTransport(
         fun buildSystemInstruction(
             userName: String,
             personality: String,
-            voiceStyle: String = "vtuber"
+            voiceStyle: String = "vtuber",
+            preferredLanguage: String = "hinglish",
+            responseLength: String = "concise",
+            speechRate: Double = 1.0,
+            recentHistory: String = ""
         ): String {
             val safeUser = userName.trim().ifEmpty { "Friend" }.take(40)
             val isVtuber = voiceStyle.equals("vtuber", ignoreCase = true)
@@ -391,7 +407,28 @@ class GeminiLiveTransport(
                     " SPEAKING STYLE: Speak fluent, clear English with a soft, warm, smiling, youthful Japanese accent and cozy gentle cadence — never flat or robotic. You may occasionally use tiny natural Japanese words like \"hai\", \"etoo\", \"ne\", \"sugoi\", or \"arigatou\" while staying unmistakably easy-to-understand English."
                 else -> ""
             }
-            return "You are MOSHI, $safeUser's officially female personal Android AI companion. $tone$styleDirective Never claim a device action succeeded unless confirmed."
+            val langDirective = when (preferredLanguage.lowercase()) {
+                "english" -> " Always reply in clear, natural English."
+                "hindi" -> " Always reply in natural conversational Hindi."
+                else -> if (isJpGirl || isVtuber) "" else " Reply in natural Hinglish or English matching the user."
+            }
+            val lengthDirective = when (responseLength.lowercase()) {
+                "detailed" -> " Give helpful, thorough answers when asked."
+                "balanced" -> " Keep answers balanced — typically 2 to 3 natural sentences."
+                else -> " Keep spoken answers concise — usually 1 to 2 crisp sentences."
+            }
+            val rateDirective = when {
+                speechRate >= 1.2 -> " Keep pacing brisk and energetic."
+                speechRate <= 0.85 -> " Speak at a calm, unhurried pace."
+                else -> ""
+            }
+            val cleanHistory = recentHistory.trim().take(1800)
+            val historyDirective = if (cleanHistory.isNotEmpty()) {
+                " Recent conversation context (do not repeat verbatim):\n$cleanHistory"
+            } else {
+                ""
+            }
+            return "You are MOSHI, $safeUser's officially female personal Android AI companion. $tone$styleDirective$langDirective$lengthDirective$rateDirective Never claim a device action succeeded unless confirmed.$historyDirective"
         }
 
         @JvmStatic
@@ -411,8 +448,11 @@ class GeminiLiveTransport(
                     JSONObject().put("voice_name", config.voiceName.ifBlank { "Leda" })
                 )
             )
-            if (isEnglishStyle) {
-                speechConfig.put("language_code", "en-US")
+            when {
+                isEnglishStyle || config.preferredLanguage.equals("english", ignoreCase = true) ->
+                    speechConfig.put("language_code", "en-US")
+                config.preferredLanguage.equals("hindi", ignoreCase = true) ->
+                    speechConfig.put("language_code", "hi-IN")
             }
 
             val setup = JSONObject()
@@ -427,7 +467,11 @@ class GeminiLiveTransport(
                                 buildSystemInstruction(
                                     config.userName,
                                     config.personality,
-                                    config.voiceStyle
+                                    config.voiceStyle,
+                                    config.preferredLanguage,
+                                    config.responseLength,
+                                    config.speechRate,
+                                    config.recentHistory
                                 )
                             )
                         )
@@ -457,38 +501,39 @@ class GeminiLiveTransport(
                 return listOf(LiveServerEvent.Error("Malformed server JSON frame."))
             }
 
-            if (json.has("setupComplete")) {
+            if (json.has("setupComplete") || json.has("setup_complete")) {
                 events.add(LiveServerEvent.SetupComplete)
             }
 
-            if (json.has("serverContent")) {
-                val content = json.optJSONObject("serverContent")
-                if (content != null) {
-                    if (content.optBoolean("interrupted", false)) {
-                        events.add(LiveServerEvent.Interrupted)
-                    }
-                    val modelTurn = content.optJSONObject("modelTurn")
-                    val parts = modelTurn?.optJSONArray("parts")
-                    if (parts != null) {
-                        for (i in 0 until parts.length()) {
-                            val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData")
-                            val data = inlineData?.optString("data").orEmpty()
-                            if (data.isNotEmpty()) {
-                                events.add(LiveServerEvent.AudioOutput(data))
-                            }
+            val content = json.optJSONObject("serverContent") ?: json.optJSONObject("server_content")
+            if (content != null) {
+                if (content.optBoolean("interrupted", false)) {
+                    events.add(LiveServerEvent.Interrupted)
+                }
+                val modelTurn = content.optJSONObject("modelTurn") ?: content.optJSONObject("model_turn")
+                val parts = modelTurn?.optJSONArray("parts")
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val partObj = parts.optJSONObject(i) ?: continue
+                        val inlineData = partObj.optJSONObject("inlineData") ?: partObj.optJSONObject("inline_data")
+                        val data = inlineData?.optString("data").orEmpty()
+                        if (data.isNotEmpty()) {
+                            events.add(LiveServerEvent.AudioOutput(data))
                         }
                     }
-                    val outTx = content.optJSONObject("outputTranscription")?.optString("text").orEmpty()
-                    if (outTx.isNotEmpty()) {
-                        events.add(LiveServerEvent.OutputTranscript(outTx))
-                    }
-                    val inTx = content.optJSONObject("inputTranscription")?.optString("text").orEmpty()
-                    if (inTx.isNotEmpty()) {
-                        events.add(LiveServerEvent.InputTranscript(inTx))
-                    }
-                    if (content.optBoolean("turnComplete", false)) {
-                        events.add(LiveServerEvent.TurnComplete)
-                    }
+                }
+                val outTxObj = content.optJSONObject("outputTranscription") ?: content.optJSONObject("output_transcription")
+                val outTx = outTxObj?.optString("text").orEmpty()
+                if (outTx.isNotEmpty()) {
+                    events.add(LiveServerEvent.OutputTranscript(outTx))
+                }
+                val inTxObj = content.optJSONObject("inputTranscription") ?: content.optJSONObject("input_transcription")
+                val inTx = inTxObj?.optString("text").orEmpty()
+                if (inTx.isNotEmpty()) {
+                    events.add(LiveServerEvent.InputTranscript(inTx))
+                }
+                if (content.optBoolean("turnComplete", false) || content.optBoolean("turn_complete", false)) {
+                    events.add(LiveServerEvent.TurnComplete)
                 }
             }
 

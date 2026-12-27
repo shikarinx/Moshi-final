@@ -16,6 +16,7 @@ import {
   ALLOWED_VOICES,
   buildMoshiSystemPrompt,
   extractReadableErrorMessage,
+  formatFriendlyLiveError,
   getGeminiApiKey,
   getLiveAi,
   getUpstreamStatusCode,
@@ -328,8 +329,19 @@ async function startServer() {
     let liveSession: Session | null = null;
     let isClosing = false;
     let isSpeaking = false;
+    let connectGeneration = 0;
     let speakingWatchdog: NodeJS.Timeout | null = null;
     const bufferedAudio: string[] = [];
+
+    const heartbeatTimer = setInterval(() => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        try {
+          clientWs.ping();
+        } catch {
+          // ignore ping failure on closing socket
+        }
+      }
+    }, 20_000);
 
     const clearSpeakingWatchdog = () => {
       if (speakingWatchdog) {
@@ -340,11 +352,16 @@ async function startServer() {
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.send(JSON.stringify(payload));
+        try {
+          clientWs.send(JSON.stringify(payload));
+        } catch {
+          // ignore send errors on half-closed sockets
+        }
       }
     };
 
     const closeSession = () => {
+      connectGeneration += 1;
       clearSpeakingWatchdog();
       if (liveSession) {
         try {
@@ -395,6 +412,11 @@ async function startServer() {
           return;
         }
 
+        if (msg.type === 'ping') {
+          sendJson({ type: 'pong' });
+          return;
+        }
+
         if (msg.type === 'connect') {
           if (!getGeminiApiKey()) {
             sendJson({
@@ -405,6 +427,7 @@ async function startServer() {
           }
 
           closeSession();
+          const myGeneration = connectGeneration;
 
           const modelOption: ModelOption = ALLOWED_MODEL_OPTIONS.has(
             msg.config?.modelOption as ModelOption
@@ -521,7 +544,7 @@ async function startServer() {
               },
               callbacks: {
                 onmessage: (message: LiveServerMessage) => {
-                  if (isClosing) return;
+                  if (isClosing || myGeneration !== connectGeneration) return;
 
                   const content = message.serverContent;
                   if (content?.modelTurn?.parts) {
@@ -558,27 +581,26 @@ async function startServer() {
                   }
                 },
                 onerror: (err: ErrorEvent) => {
+                  if (isClosing || myGeneration !== connectGeneration) return;
                   clearSpeaking();
                   const readable = extractReadableErrorMessage(
                     err?.message,
                     'Gemini Live connection error'
                   );
                   console.error('[MOSHI Live] Upstream error:', readable);
-                  sendJson({ type: 'error', message: readable });
+                  sendJson({ type: 'error', message: formatFriendlyLiveError(readable) });
                 },
                 onclose: (event: CloseEvent) => {
+                  if (myGeneration !== connectGeneration) return;
                   liveSession = null;
                   clearSpeaking();
                   if (!isClosing) {
                     const code = event?.code ?? 1000;
                     const rawReason = (event?.reason || '').trim();
                     const friendlyReason =
-                      rawReason ||
-                      (code === 1007
-                        ? 'Live session rejected configuration. Please try again.'
-                        : code === 1011
-                          ? 'Gemini Live hit a temporary server error. Tap mic to reconnect.'
-                          : 'Session closed');
+                      code === 1000 && !rawReason
+                        ? 'Session closed'
+                        : formatFriendlyLiveError(rawReason, code);
                     sendJson({
                       type: 'closed',
                       code,
@@ -594,7 +616,11 @@ async function startServer() {
             try {
               session = await connectLive();
             } catch (firstErr: unknown) {
-              if (!isClosing && isTransientUpstreamError(firstErr)) {
+              if (
+                !isClosing &&
+                myGeneration === connectGeneration &&
+                isTransientUpstreamError(firstErr)
+              ) {
                 await new Promise((r) => setTimeout(r, 450));
                 session = await connectLive();
               } else {
@@ -602,9 +628,13 @@ async function startServer() {
               }
             }
 
-            if (isClosing) {
+            if (isClosing || myGeneration !== connectGeneration) {
               clearSpeakingWatchdog();
-              session.close();
+              try {
+                session.close();
+              } catch {
+                // ignore stale close error
+              }
               return;
             }
 
@@ -612,20 +642,24 @@ async function startServer() {
             sendJson({ type: 'setupComplete' });
 
             for (const chunk of bufferedAudio) {
-              session.sendRealtimeInput({
-                audio: { data: chunk, mimeType: 'audio/pcm;rate=16000' },
-              });
+              if (isClosing || myGeneration !== connectGeneration || isSpeaking) break;
+              try {
+                session.sendRealtimeInput({
+                  audio: { data: chunk, mimeType: 'audio/pcm;rate=16000' },
+                });
+              } catch {
+                break;
+              }
             }
             bufferedAudio.length = 0;
           } catch (err: unknown) {
+            if (isClosing || myGeneration !== connectGeneration) return;
             clearSpeaking();
             const readable = extractReadableErrorMessage(
               err,
               'Failed to connect to Gemini Live'
             );
-            const friendly = isTransientUpstreamError(err)
-              ? 'Gemini Live is experiencing temporary high demand. Please try again in a moment.'
-              : readable;
+            const friendly = formatFriendlyLiveError(readable, getUpstreamStatusCode(err));
             console.error('[MOSHI Live] Connect failed:', readable);
             sendJson({ type: 'error', message: friendly });
           }
@@ -691,6 +725,7 @@ async function startServer() {
 
     clientWs.on('close', () => {
       isClosing = true;
+      clearInterval(heartbeatTimer);
       closeSession();
     });
   });

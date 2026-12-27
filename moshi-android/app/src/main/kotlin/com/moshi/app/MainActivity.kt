@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 voiceOrchestrator.stop()
                 bridge.emitEvent(
                     "onLiveServiceState",
-                    JSONObject().put("running", false)
+                    JSONObject().put("running", false).put("setupComplete", false)
                 )
             }
         }
@@ -213,6 +213,17 @@ class MainActivity : ComponentActivity() {
                 }
 
                 override fun onSessionStopped() {
+                    if (LiveVoiceService.running) {
+                        val action = if (screenAgent.isRunning()) {
+                            LiveVoiceService.STOP_VOICE
+                        } else {
+                            LiveVoiceService.STOP
+                        }
+                        try {
+                            startService(Intent(this@MainActivity, LiveVoiceService::class.java).setAction(action))
+                        } catch (_: Exception) {
+                        }
+                    }
                     if (::bridge.isInitialized) {
                         bridge.emitEvent(
                             "onLiveServiceState",
@@ -386,12 +397,31 @@ class MainActivity : ComponentActivity() {
 
     private fun stopLiveServiceSafely() {
         voiceOrchestrator.stop()
-        val stopIntent = Intent(this, LiveVoiceService::class.java).setAction(LiveVoiceService.STOP)
-        startService(stopIntent)
+        if (LiveVoiceService.running) {
+            val action = if (screenAgent.isRunning()) {
+                LiveVoiceService.STOP_VOICE
+            } else {
+                LiveVoiceService.STOP
+            }
+            try {
+                startService(Intent(this, LiveVoiceService::class.java).setAction(action))
+            } catch (_: Exception) {
+            }
+        }
         bridge.emitEvent(
             "onLiveServiceState",
             JSONObject().put("running", false).put("setupComplete", false)
         )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (webView != null && ::bridge.isInitialized) {
+            bridge.emitEvent(
+                "onNativeReady",
+                JSONObject().put("state", JSONObject(bridge.getState()))
+            )
+        }
     }
 
     @Deprecated("Handled via ActivityCompat callback for MobileActions compatibility")
@@ -412,7 +442,16 @@ class MainActivity : ComponentActivity() {
                     "onPermissionResult",
                     JSONObject().put("permission", "RECORD_AUDIO").put("granted", granted)
                 )
-                if (granted) startLiveServiceSafely(pendingCfg)
+                if (granted) {
+                    startLiveServiceSafely(pendingCfg)
+                } else {
+                    bridge.emitEvent(
+                        "onVoiceError",
+                        JSONObject()
+                            .put("code", "MIC_PERMISSION_REQUIRED")
+                            .put("message", "Allow microphone permission to talk with MOSHI.")
+                    )
+                }
             }
             NOTIF_REQUEST -> {
                 val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED

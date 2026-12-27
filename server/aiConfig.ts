@@ -101,12 +101,16 @@ export function getGeminiApiKey(): string | undefined {
 }
 
 let sharedAiInstance: GoogleGenAI | null = null;
+let sharedAiKey: string | undefined;
 let liveAiInstance: GoogleGenAI | null = null;
+let liveAiKey: string | undefined;
 
 export function getSharedAi(): GoogleGenAI {
-  if (!sharedAiInstance) {
+  const key = getGeminiApiKey();
+  if (!sharedAiInstance || sharedAiKey !== key) {
+    sharedAiKey = key;
     sharedAiInstance = new GoogleGenAI({
-      apiKey: getGeminiApiKey(),
+      apiKey: key,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -119,9 +123,11 @@ export function getSharedAi(): GoogleGenAI {
 
 // Live API (BidiGenerateContent) requires v1beta
 export function getLiveAi(): GoogleGenAI {
-  if (!liveAiInstance) {
+  const key = getGeminiApiKey();
+  if (!liveAiInstance || liveAiKey !== key) {
+    liveAiKey = key;
     liveAiInstance = new GoogleGenAI({
-      apiKey: getGeminiApiKey(),
+      apiKey: key,
       apiVersion: 'v1beta',
       httpOptions: {
         headers: {
@@ -131,6 +137,30 @@ export function getLiveAi(): GoogleGenAI {
     });
   }
   return liveAiInstance;
+}
+
+export function formatFriendlyLiveError(rawMessage: string, code?: number): string {
+  const clean = (rawMessage || '').trim();
+  const lower = clean.toLowerCase();
+  if (lower.includes('api key not valid') || lower.includes('api_key_invalid')) {
+    return 'Gemini API key is invalid. Check your key in environment secrets.';
+  }
+  if (lower.includes('permission_denied') || lower.includes('permission') || code === 1008) {
+    return 'Gemini API key does not have permission for Live voice.';
+  }
+  if (lower.includes('quota') || lower.includes('resource_exhausted') || lower.includes('429')) {
+    return 'Gemini Live quota limit reached. Please try again shortly.';
+  }
+  if (lower.includes('not found') || lower.includes('not supported') || lower.includes('404')) {
+    return `Gemini Live model (${AI_MODEL_CONFIG.liveModel}) is unavailable for this API key.`;
+  }
+  if (lower.includes('high demand') || lower.includes('unavailable') || lower.includes('overloaded') || code === 1011) {
+    return 'Gemini Live is temporarily busy. Tap mic to reconnect.';
+  }
+  if (code === 1007) {
+    return clean || 'Live session rejected configuration. Please try again.';
+  }
+  return clean || 'Gemini Live connection error.';
 }
 
 export interface LiveHistoryTurn {

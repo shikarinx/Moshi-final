@@ -80,6 +80,10 @@ export interface NativeVoiceSessionConfig {
   voiceStyle?: string;
   userName?: string;
   personality?: string;
+  preferredLanguage?: string;
+  responseLength?: string;
+  speechRate?: number;
+  recentHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }
 
 interface RawMoshiNativeInterface {

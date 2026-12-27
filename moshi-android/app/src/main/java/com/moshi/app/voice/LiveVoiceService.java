@@ -37,6 +37,7 @@ import com.moshi.app.accessibility.MoshiAccessibilityService;
  */
 public final class LiveVoiceService extends Service {
     public static final String STOP = "com.moshi.app.STOP_LIVE";
+    public static final String STOP_VOICE = "com.moshi.app.STOP_VOICE";
     public static final String START_AGENT = "com.moshi.app.START_AGENT";
     private static final String CHANNEL_ID = "moshi_live_voice";
     private static final int NOTIFICATION_ID = 42;
@@ -54,6 +55,7 @@ public final class LiveVoiceService extends Service {
     private static volatile AgentOverlayCallback agentCallback;
     private static volatile String currentStateLabel = "Listening";
     private static volatile String currentCaption = "Voice session active across apps.";
+    private static volatile boolean voiceActive = false;
     private static volatile boolean agentActive = false;
     private static volatile boolean agentConfirmVisible = false;
     private static volatile String agentConfirmTitle = "";
@@ -166,8 +168,79 @@ public final class LiveVoiceService extends Service {
             endSession();
             return START_NOT_STICKY;
         }
+        if (STOP_VOICE.equals(action)) {
+            voiceActive = false;
+            if (!agentActive) {
+                endSession();
+                return START_NOT_STICKY;
+            }
+            // Keep service alive in agent-only mode while dropping the microphone FGS type.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    Notification agentOnlyNotif = buildNotification(true);
+                    startForeground(
+                        NOTIFICATION_ID,
+                        agentOnlyNotif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } catch (SecurityException | IllegalStateException ignored) {
+                }
+            }
+            if (rootIsland != null) {
+                refreshOverlayUi();
+            }
+            return START_NOT_STICKY;
+        }
         boolean isAgentMode = START_AGENT.equals(action);
+        if (isAgentMode) {
+            agentActive = true;
+        } else {
+            voiceActive = true;
+        }
 
+        Notification notification = buildNotification(isAgentMode && !voiceActive);
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                boolean hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED;
+                int fgsType = (voiceActive && hasMic)
+                    ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+                startForeground(NOTIFICATION_ID, notification, fgsType);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (SecurityException | IllegalStateException e) {
+            // Android 14-16 / OriginOS 6 may block FGS start if permission revoked or backgrounded
+            endSession();
+            return START_NOT_STICKY;
+        }
+
+        running = true;
+        activeInstance = this;
+        if (isAgentMode) {
+            if (currentStateLabel.equals("Listening")) {
+                currentStateLabel = "CHECKING SCREEN";
+            }
+        } else {
+            currentStateLabel = "Listening";
+            currentCaption = "Tap notch for quick actions or open MOSHI.";
+        }
+
+        if (Settings.canDrawOverlays(this) && rootIsland == null) {
+            mountNotchOverlay();
+        } else if (rootIsland != null) {
+            refreshOverlayUi();
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    private Notification buildNotification(boolean isAgentOnly) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager != null) {
             manager.createNotificationChannel(
@@ -195,8 +268,8 @@ public final class LiveVoiceService extends Service {
 
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(isAgentMode ? "MOSHI Agent · running" : "MOSHI Live · microphone active")
-            .setContentText(isAgentMode ? "Tap Stop anytime to halt screen actions." : "Voice session active. Tap Stop to end.")
+            .setContentTitle(isAgentOnly ? "MOSHI Agent · running" : "MOSHI Live · microphone active")
+            .setContentText(isAgentOnly ? "Tap Stop anytime to halt screen actions." : "Voice session active. Tap Stop to end.")
             .setContentIntent(openApp)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
@@ -205,47 +278,7 @@ public final class LiveVoiceService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         }
-        Notification notification = builder.build();
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                boolean hasMic = ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED;
-                int fgsType = (!isAgentMode && hasMic)
-                    ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
-                startForeground(NOTIFICATION_ID, notification, fgsType);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
-        } catch (SecurityException | IllegalStateException e) {
-            // Android 14-16 / OriginOS 6 may block FGS start if permission revoked or backgrounded
-            endSession();
-            return START_NOT_STICKY;
-        }
-
-        running = true;
-        activeInstance = this;
-        if (isAgentMode) {
-            agentActive = true;
-            if (currentStateLabel.equals("Listening")) {
-                currentStateLabel = "CHECKING SCREEN";
-            }
-        } else {
-            currentStateLabel = "Listening";
-            currentCaption = "Tap notch for quick actions or open MOSHI.";
-        }
-
-        if (Settings.canDrawOverlays(this) && rootIsland == null) {
-            mountNotchOverlay();
-        } else if (rootIsland != null) {
-            refreshOverlayUi();
-        }
-
-        return START_NOT_STICKY;
+        return builder.build();
     }
 
     private void mountNotchOverlay() {
@@ -556,6 +589,7 @@ public final class LiveVoiceService extends Service {
 
     private void endSession() {
         running = false;
+        voiceActive = false;
         agentActive = false;
         agentConfirmVisible = false;
         if (agentCallback != null) {
@@ -608,6 +642,7 @@ public final class LiveVoiceService extends Service {
         pillLabelView = null;
         captionView = null;
         overlayVisible = false;
+        voiceActive = false;
         agentActive = false;
         agentConfirmVisible = false;
         running = false;

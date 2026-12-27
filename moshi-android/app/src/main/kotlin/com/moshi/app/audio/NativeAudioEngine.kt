@@ -60,6 +60,14 @@ class NativeAudioEngine(
     @Volatile
     private var echoSuppressed = false
 
+    @Volatile
+    private var lastPlaybackWriteMs = 0L
+
+    @Volatile
+    private var playbackDrainPending = false
+
+    var onPlaybackDrained: (() -> Unit)? = null
+
     override val isReady: Boolean
         get() = recordingActive && playbackActive
 
@@ -68,6 +76,12 @@ class NativeAudioEngine(
 
     override val isPlaying: Boolean
         get() = playbackActive
+
+    fun hasPendingPlayback(): Boolean {
+        if (!playbackQueue.isEmpty()) return true
+        val lastWrite = lastPlaybackWriteMs
+        return lastWrite > 0L && (System.currentTimeMillis() - lastWrite) < PLAYBACK_TAIL_MS
+    }
 
     override fun start(context: Context, listener: NativeAudioListener): Boolean {
         this.listener = listener
@@ -102,6 +116,8 @@ class NativeAudioEngine(
         stopPlayback()
         muted = false
         echoSuppressed = false
+        lastPlaybackWriteMs = 0L
+        playbackDrainPending = false
         listener = null
     }
 
@@ -110,11 +126,14 @@ class NativeAudioEngine(
         while (playbackQueue.size >= MAX_PLAYBACK_CHUNKS) {
             playbackQueue.poll()
         }
+        playbackDrainPending = true
         playbackQueue.offer(pcmData)
     }
 
     override fun clearPlaybackQueue() {
         playbackQueue.clear()
+        lastPlaybackWriteMs = 0L
+        playbackDrainPending = false
         try {
             val track = audioTrack
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
@@ -166,15 +185,14 @@ class NativeAudioEngine(
                 val buffer = ByteArray(config.micBufferBytes)
                 while (isActive && recordingActive) {
                     try {
-                        if (muted || echoSuppressed) {
-                            delay(35)
-                            continue
-                        }
                         val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
                         if (read > 0) {
-                            val chunk = buffer.copyOf(read)
-                            listener?.onMicPcmChunk(chunk)
-                            listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
+                            // Always drain AudioRecord so stale speaker echo never leaks when un-suppressed.
+                            if (!muted && !echoSuppressed) {
+                                val chunk = buffer.copyOf(read)
+                                listener?.onMicPcmChunk(chunk)
+                                listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
+                            }
                         } else if (read < 0) {
                             delay(25)
                         }
@@ -279,8 +297,14 @@ class NativeAudioEngine(
                         val chunk = playbackQueue.poll()
                         if (chunk != null && chunk.isNotEmpty()) {
                             audioTrack?.write(chunk, 0, chunk.size)
+                            lastPlaybackWriteMs = System.currentTimeMillis()
+                            playbackDrainPending = true
                             listener?.onAmplitudeChanged(calculateRmsNormalized(chunk))
                         } else {
+                            if (playbackDrainPending && !hasPendingPlayback()) {
+                                playbackDrainPending = false
+                                onPlaybackDrained?.invoke()
+                            }
                             delay(10)
                         }
                     } catch (e: Exception) {
@@ -345,6 +369,7 @@ class NativeAudioEngine(
     companion object {
         private const val TAG = "MoshiAudioEngine"
         private const val MAX_PLAYBACK_CHUNKS = 250
+        private const val PLAYBACK_TAIL_MS = 350L
 
         /**
          * Pure JVM-testable RMS amplitude calculator for little-endian 16-bit signed PCM audio.

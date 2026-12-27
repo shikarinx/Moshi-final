@@ -399,12 +399,32 @@ class MoshiNativeBridge(
         } catch (_: Exception) {
             return errorJson("INVALID_CONFIG", "Malformed voice pipeline configuration JSON.")
         }
+        val historyArr = parsed.optJSONArray("recentHistory")
+        val historyBuilder = StringBuilder()
+        if (historyArr != null) {
+            val start = (historyArr.length() - 8).coerceAtLeast(0)
+            for (i in start until historyArr.length()) {
+                val item = historyArr.optJSONObject(i) ?: continue
+                val role = if (item.optString("role") == "assistant") "MOSHI" else "User"
+                val text = item.optString("text").replace(Regex("\\s+"), " ").trim().take(220)
+                if (text.isNotEmpty()) {
+                    if (historyBuilder.isNotEmpty()) historyBuilder.append('\n')
+                    historyBuilder.append(role).append(": ").append(text)
+                }
+            }
+        }
+        val speechRate = parsed.optDouble("speechRate", 1.0)
+            .let { if (it.isNaN() || it.isInfinite()) 1.0 else it.coerceIn(0.75, 1.35) }
         val config = LiveSessionConfig(
             modelId = parsed.optString("modelId").ifBlank { "models/gemini-4-live" }.take(120),
             voiceName = parsed.optString("voiceName").ifBlank { "Leda" }.take(32),
             voiceStyle = parsed.optString("voiceStyle").ifBlank { "vtuber" }.take(24),
             userName = parsed.optString("userName").ifBlank { "Friend" }.take(40),
-            personality = parsed.optString("personality").ifBlank { "gf" }.take(24)
+            personality = parsed.optString("personality").ifBlank { "gf" }.take(24),
+            preferredLanguage = parsed.optString("preferredLanguage").ifBlank { "hinglish" }.take(24),
+            responseLength = parsed.optString("responseLength").ifBlank { "concise" }.take(24),
+            speechRate = speechRate,
+            recentHistory = historyBuilder.toString().take(1800)
         )
         activity.runOnUiThread {
             onStartLiveSession(config)
@@ -682,10 +702,13 @@ class MoshiNativeBridge(
 
     fun emitEvent(eventName: String, payload: JSONObject) {
         if (!eventName.matches(EVENT_NAME_PATTERN)) return
+        val safePayload = payload.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
         activity.runOnUiThread {
             val view = webViewProvider() ?: return@runOnUiThread
             if (!MoshiWebViewHost.isTrustedAppUrl(view.url)) return@runOnUiThread
-            val script = "window.MoshiEvents && window.MoshiEvents['$eventName'] && window.MoshiEvents['$eventName'](${payload});"
+            val script = "window.MoshiEvents && window.MoshiEvents['$eventName'] && window.MoshiEvents['$eventName']($safePayload);"
             view.evaluateJavascript(script, null)
         }
     }

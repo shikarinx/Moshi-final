@@ -297,6 +297,11 @@ export class WebAudioEngine {
     }
   }
 
+  public hasPendingPlayback(): boolean {
+    if (this.activeSources.size > 0) return true;
+    return Boolean(this.outputCtx && this.nextStartTime > this.outputCtx.currentTime + 0.05);
+  }
+
   public clearPlaybackQueue(): void {
     for (const src of this.activeSources) {
       try {
@@ -445,13 +450,20 @@ export class WebAudioEngine {
   }
 
   private base64Pcm16ToFloat32(base64: string): Float32Array {
-    const binary = atob(base64);
+    if (!base64 || typeof base64 !== 'string') return new Float32Array(0);
+    let binary = '';
+    try {
+      binary = atob(base64);
+    } catch {
+      return new Float32Array(0);
+    }
     const byteLen = binary.length;
-    const bytes = new Uint8Array(byteLen);
-    for (let i = 0; i < byteLen; i++) {
+    const sampleCount = Math.floor(byteLen / 2);
+    if (sampleCount <= 0) return new Float32Array(0);
+    const bytes = new Uint8Array(sampleCount * 2);
+    for (let i = 0; i < sampleCount * 2; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const sampleCount = Math.floor(byteLen / 2);
     const view = new DataView(bytes.buffer);
     const float32 = new Float32Array(sampleCount);
     for (let i = 0; i < sampleCount; i++) {

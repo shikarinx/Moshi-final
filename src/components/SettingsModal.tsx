@@ -112,6 +112,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!androidHost) return;
     const refresh = () => setNativeState(getNativeBridgeState());
+    const unsubReady = subscribeNativeEvent('onNativeReady', refresh);
     const unsubCred = subscribeNativeEvent<{
       ok?: boolean;
       isVerified?: boolean;
@@ -127,6 +128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      unsubReady();
       unsubCred();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
