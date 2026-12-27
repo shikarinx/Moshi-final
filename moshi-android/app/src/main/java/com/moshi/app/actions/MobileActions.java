@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Reused & hardened from NEW MYRAA RC5 (com.myraa.mobile.MobileActions).
@@ -124,7 +125,7 @@ public final class MobileActions {
                                 .addCategory(Intent.CATEGORY_LAUNCHER)
                                 .setClassName(info.activityInfo.packageName, info.activityInfo.name);
                         }
-                        if (partialMatch == null && wanted.length() >= 3 && candidate.contains(wanted)) {
+                        if (partialMatch == null && matchesAppLabelWordBoundary(candidate, wanted)) {
                             partialMatch = new Intent(Intent.ACTION_MAIN)
                                 .addCategory(Intent.CATEGORY_LAUNCHER)
                                 .setClassName(info.activityInfo.packageName, info.activityInfo.name);
@@ -214,6 +215,20 @@ public final class MobileActions {
 
     public static String normalize(String input) {
         return input == null ? "" : input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    /**
+     * Exact or Unicode word-boundary match for launcher labels so partial substrings
+     * like "mail" never accidentally match "Gmail" or "pay" match "Alipay".
+     */
+    public static boolean matchesAppLabelWordBoundary(String candidateRaw, String wantedRaw) {
+        String candidate = normalize(candidateRaw);
+        String wanted = normalize(wantedRaw);
+        if (candidate.isEmpty() || wanted.isEmpty()) return false;
+        if (candidate.equals(wanted)) return true;
+        if (wanted.length() < 3) return false;
+        Pattern boundary = Pattern.compile("(^|[^\\p{L}\\p{N}])" + Pattern.quote(wanted) + "($|[^\\p{L}\\p{N}])");
+        return boundary.matcher(candidate).find();
     }
 
     public static boolean requiresConfirmation(String action) {

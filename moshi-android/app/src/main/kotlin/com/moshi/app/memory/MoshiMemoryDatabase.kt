@@ -99,6 +99,29 @@ object MemoryLogic {
             .take(MAX_MEMORIES)
         return created to next
     }
+
+    /**
+     * Prevents an empty, unloaded, or malformed web sync payload from wiping the native DB.
+     * Deliberate "Clear All" must go through clearAllMemories() with native confirmation.
+     */
+    fun shouldAllowSyncArray(rawJson: String?): Boolean {
+        val payload = rawJson?.trim().orEmpty()
+        if (payload.isEmpty()) return false
+        val arr = try {
+            JSONArray(payload)
+        } catch (_: Exception) {
+            return false
+        }
+        for (i in 0 until minOf(arr.length(), MAX_MEMORIES)) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (normalizeKey(obj.optString("key")).isNotEmpty() &&
+                normalizeValue(obj.optString("value")).isNotEmpty()
+            ) {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 /**
@@ -240,27 +263,55 @@ class MoshiMemoryDatabase(context: Context) :
 
     @Synchronized
     fun replaceFromJsonArray(rawJson: String): Int {
+        if (!MemoryLogic.shouldAllowSyncArray(rawJson)) {
+            // Never wipe the native database from an empty, unloaded, or invalid sync payload.
+            return 0
+        }
         val arr = try {
             JSONArray(rawJson)
         } catch (_: Exception) {
             return 0
         }
-        var count = 0
         val db = writableDatabase
+        val incomingKeys = mutableSetOf<String>()
+        var count = 0
         db.beginTransaction()
         try {
+            val now = System.currentTimeMillis()
             for (i in 0 until minOf(arr.length(), MemoryLogic.MAX_MEMORIES)) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val key = MemoryLogic.normalizeKey(obj.optString("key"))
                 val value = MemoryLogic.normalizeValue(obj.optString("value"))
                 if (key.isEmpty() || value.isEmpty()) continue
-                upsertMemory(
-                    keyRaw = key,
-                    valueRaw = value,
-                    categoryRaw = obj.optString("category"),
-                    sourceRaw = obj.optString("source")
-                )
+                val keyLower = key.lowercase(Locale.ROOT)
+                incomingKeys.add(keyLower)
+                val category = MemoryLogic.normalizeCategory(obj.optString("category"))
+                val source = MemoryLogic.normalizeSource(obj.optString("source"))
+                val incomingId = obj.optString("id").trim().take(80)
+                val id = incomingId.ifEmpty { "mem-$now-${UUID.randomUUID().toString().take(6)}" }
+                val createdAt = obj.optLong("createdAt").let { if (it > 0L) it else now }
+                val updatedAt = obj.optLong("updatedAt").let { if (it > 0L) it else now }
+
+                val values = ContentValues().apply {
+                    put("id", id)
+                    put("mem_key", key)
+                    put("mem_key_lower", keyLower)
+                    put("mem_value", value)
+                    put("category", category)
+                    put("source", source)
+                    put("created_at", createdAt)
+                    put("updated_at", updatedAt)
+                }
+                db.insertWithOnConflict("memories", null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 count++
+            }
+            if (incomingKeys.isNotEmpty()) {
+                val placeholders = incomingKeys.joinToString(",") { "?" }
+                db.delete(
+                    "memories",
+                    "mem_key_lower NOT IN ($placeholders)",
+                    incomingKeys.toTypedArray()
+                )
             }
             db.setTransactionSuccessful()
         } finally {

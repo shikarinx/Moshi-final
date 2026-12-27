@@ -45,12 +45,15 @@ import {
   saveSettings,
 } from './utils/storage';
 import {
-  confirmNativeAutonomousStep,
+  cancelNativeChat,
+  clearNativeMemories,
+  deleteNativeMemory,
   executeParsedNativeCommand,
   getNativeAutonomousTaskState,
   getNativeBridgeState,
   interruptNativeVoice,
   isAndroidNativeHost,
+  listNativeMemories,
   openNativeAppSettings,
   parseOfflineNativeCommand,
   saveMoshiPrefsToNative,
@@ -202,6 +205,8 @@ export function App() {
       }
     >
   >(new Map());
+  const activeChatRequestIdRef = useRef<string | null>(null);
+  const activeChatAbortRef = useRef<AbortController | null>(null);
   const pendingLocalCommandsRef = useRef<
     Map<string, NonNullable<ReturnType<typeof parseCommand>>>
   >(new Map());
@@ -233,9 +238,43 @@ export function App() {
     audioEngineRef.current?.setVolume(deviceState.volume);
   }, [deviceState]);
 
+  const memoriesMutatedRef = useRef(false);
+  const memoriesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isAndroidNativeHost()) {
+      memoriesLoadedRef.current = true;
+      return;
+    }
+    if (memoryStore.getAll().length === 0) {
+      const ack = listNativeMemories();
+      if (ack.ok && Array.isArray(ack.memories) && ack.memories.length > 0) {
+        for (const entry of ack.memories) {
+          if (entry?.key && entry?.value) {
+            memoryStore.upsert({
+              key: entry.key,
+              value: entry.value,
+              category: entry.category,
+              source: entry.source,
+            });
+          }
+        }
+        setMemories(memoryStore.getAll());
+      }
+    }
+    memoriesLoadedRef.current = true;
+  }, []);
+
   useEffect(() => {
     memoriesRef.current = memories;
-    if (isAndroidNativeHost()) {
+    // Never sync an empty or not-yet-loaded list to native SQLite.
+    // Single-item deletes call deleteNativeMemory(id), and Clear All calls clearNativeMemories().
+    if (
+      isAndroidNativeHost() &&
+      memoriesLoadedRef.current &&
+      memoriesMutatedRef.current &&
+      memories.length > 0
+    ) {
       syncMemoriesToNative(memories);
     }
   }, [memories]);
@@ -276,10 +315,18 @@ export function App() {
 
   const applyMemoryPatches = useCallback((patches?: MemoryPatch[]) => {
     if (!Array.isArray(patches) || patches.length === 0) return;
+    memoriesMutatedRef.current = true;
     for (const patch of patches) {
       if (patch.action === 'clear') {
-        memoryStore.clearAll();
+        if (isAndroidNativeHost()) {
+          clearNativeMemories();
+        } else {
+          memoryStore.clearAll();
+        }
       } else if (patch.action === 'delete' && patch.id) {
+        if (isAndroidNativeHost()) {
+          deleteNativeMemory(patch.id);
+        }
         memoryStore.remove(patch.id);
       } else if (patch.action === 'upsert' && patch.entry) {
         memoryStore.upsert({
@@ -295,6 +342,7 @@ export function App() {
 
   const handleAddMemory = useCallback(
     (input: { key: string; value: string; category: MemoryCategory }) => {
+      memoriesMutatedRef.current = true;
       memoryStore.upsert({ ...input, source: 'user' });
       setMemories(memoryStore.getAll());
     },
@@ -306,6 +354,7 @@ export function App() {
       id: string,
       patch: { key?: string; value?: string; category?: MemoryCategory }
     ) => {
+      memoriesMutatedRef.current = true;
       memoryStore.update(id, patch);
       setMemories(memoryStore.getAll());
     },
@@ -313,11 +362,22 @@ export function App() {
   );
 
   const handleDeleteMemory = useCallback((id: string) => {
+    memoriesMutatedRef.current = true;
+    if (isAndroidNativeHost()) {
+      deleteNativeMemory(id);
+    }
     memoryStore.remove(id);
     setMemories(memoryStore.getAll());
   }, []);
 
   const handleClearAllMemories = useCallback(() => {
+    memoriesMutatedRef.current = true;
+    if (isAndroidNativeHost()) {
+      const ack = clearNativeMemories();
+      if (ack.ok && ack.pendingConfirmation) {
+        return;
+      }
+    }
     memoryStore.clearAll();
     setMemories([]);
   }, []);
@@ -896,25 +956,7 @@ export function App() {
       appendMessage({ text: inputText, isUser: true });
       appliedSetting = tryApplyVoiceSettings(inputText, true);
       if (!appliedSetting) {
-        const ranLocally = runLocalCommand(inputText, true);
-        if (
-          !ranLocally &&
-          isAndroidNativeHost() &&
-          /\b(open|launch|search|play|tap|click|type|scroll|send|message|call|turn on|turn off|toggle|enable|disable|hotspot|dark mode|airplane|khol ke|pe search|lagao|bhejo|chalu|band)\b/i.test(
-            inputText
-          )
-        ) {
-          const nativeState = getNativeBridgeState();
-          if (nativeState.permissions.accessibilityConnected) {
-            const ack = startNativeAutonomousTask(inputText);
-            if (ack.ok) {
-              appendMessage({
-                text: `Running on your phone: ${inputText}`,
-                isUser: false,
-              });
-            }
-          }
-        }
+        runLocalCommand(inputText, true);
       }
     }
     if (outputText && !appliedSetting && !wasSuppressed) {
@@ -1605,7 +1647,7 @@ export function App() {
             `Creator profile (only mention when asked about your creator/developer): ${MOSHI_CREATOR_PROFILE.handles.join(' / ')} — real name ${MOSHI_CREATOR_PROFILE.realName}, email ${MOSHI_CREATOR_PROFILE.email}, alt names ${MOSHI_CREATOR_PROFILE.alternativeNames.join(', ')}, DOB ${MOSHI_CREATOR_PROFILE.dateOfBirth} (${MOSHI_CREATOR_PROFILE.age}), signature ${MOSHI_CREATOR_PROFILE.devSignature}.`,
             memoryLines ? `Saved memories:\n${memoryLines}` : '',
             canControlDevice
-              ? 'ANDROID DEVICE CONTROL IS LIVE & ENABLED: Whenever the user asks you to actually DO any action or multi-step task on their phone (open apps, search inside apps, play videos/music, tap, type, scroll, change phone settings, toggle hotspot/airplane/dark mode/wifi/bluetooth, read screen, draft/send messages), give a brief natural confirmation AND append exactly ONE tag at the very end: [[MOSHI_RUN_TASK:<clear task goal>]]. Never add this tag for normal chat, jokes, or questions.'
+              ? 'ANDROID DEVICE CONTROL IS AVAILABLE: If the user asks to perform a multi-step task on their phone, direct them to start it from the Autonomous Control screen where they can review and confirm the exact task natively. Never claim a device action already finished before it executes.'
               : 'If the user asks to perform an Android device action, remind them to enable MOSHI Device Control in Config -> Device Control (or toggle it OFF and back ON if Android paused it).',
             'Keep replies natural, warm, and concise. Never claim a device action already finished before it actually executes.',
           ]
@@ -1613,15 +1655,20 @@ export function App() {
             .join('\n');
 
           const reqId = `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          activeChatRequestIdRef.current = reqId;
           const rawReply = await new Promise<string>((resolve, reject) => {
             const timer = window.setTimeout(() => {
+              if (activeChatRequestIdRef.current === reqId) {
+                activeChatRequestIdRef.current = null;
+              }
               nativePendingChatsRef.current.delete(reqId);
+              cancelNativeChat(reqId);
               reject(
                 new Error(
-                  'Connection to Gemini timed out. Check your Wi-Fi/mobile data (or VPN) and try again.'
+                  'Connection to Gemini timed out after 45s. Check your Wi-Fi/mobile data (or VPN) and try again.'
                 )
               );
-            }, 40000);
+            }, 45000);
             nativePendingChatsRef.current.set(reqId, { resolve, reject, timer });
             const ack = sendNativeChat(reqId, {
               message: trimmed,
@@ -1634,56 +1681,61 @@ export function App() {
             });
             if (!ack.ok) {
               window.clearTimeout(timer);
+              if (activeChatRequestIdRef.current === reqId) {
+                activeChatRequestIdRef.current = null;
+              }
               nativePendingChatsRef.current.delete(reqId);
               reject(new Error(ack.message || 'Unable to start native chat request.'));
             }
           });
+          if (activeChatRequestIdRef.current === reqId) {
+            activeChatRequestIdRef.current = null;
+          }
 
-          const taskMatch = rawReply.match(/\[\[MOSHI_RUN_TASK:\s*([^\]]+?)\s*\]\]/i);
-          let replyText = rawReply.replace(/\[\[MOSHI_RUN_TASK:[^\]]*\]\]/gi, '').trim();
-          if (taskMatch?.[1] && canControlDevice) {
-            const taskGoal = taskMatch[1].trim();
-            const taskAck = startNativeAutonomousTask(taskGoal);
-            if (!taskAck.ok) {
-              replyText = taskAck.message || 'Could not start that task on your phone.';
-            } else if (!replyText) {
-              replyText = `Starting on your phone: ${taskGoal}`;
-            }
-          }
-          if (!replyText) {
-            replyText = 'On it!';
-          }
+          const replyText = rawReply.replace(/\[\[MOSHI_RUN_TASK:[^\]]*\]\]/gi, '').trim() || "I'm here — say that again?";
 
           appendMessage({ text: replyText, isUser: false });
           setStatusText(nativeVoiceActiveRef.current ? 'Listening...' : 'Tap to talk with MOSHI');
           return;
         }
 
-        const resp = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: trimmed,
-            userName: settingsRef.current.userName,
-            modelOption: settingsRef.current.modelOption,
-            voice: settingsRef.current.voice,
-            voiceStyle: settingsRef.current.voiceStyle,
-            personality: settingsRef.current.personality,
-            preferredLanguage: settingsRef.current.preferredLanguage,
-            responseLength: settingsRef.current.responseLength,
-            speechRate: settingsRef.current.speechRate,
-            orbIntensity: settingsRef.current.orbIntensity,
-            zenMode: settingsRef.current.zenMode,
-            soundEffects: settingsRef.current.soundEffects,
-            reducedMotion: settingsRef.current.reducedMotion,
-            overlayEnabled: settingsRef.current.overlayEnabled,
-            wakeWordEnabled: settingsRef.current.wakeWordEnabled,
-            history: messagesRef.current.slice(-12),
-            primeContacts: settingsRef.current.primeContacts,
-            deviceState: deviceStateRef.current,
-            memories: memoriesRef.current,
-          }),
-        });
+        const abortController = new AbortController();
+        activeChatAbortRef.current = abortController;
+        const webTimer = window.setTimeout(() => abortController.abort(), 45000);
+        let resp: Response;
+        try {
+          resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: abortController.signal,
+            body: JSON.stringify({
+              message: trimmed,
+              userName: settingsRef.current.userName,
+              modelOption: settingsRef.current.modelOption,
+              voice: settingsRef.current.voice,
+              voiceStyle: settingsRef.current.voiceStyle,
+              personality: settingsRef.current.personality,
+              preferredLanguage: settingsRef.current.preferredLanguage,
+              responseLength: settingsRef.current.responseLength,
+              speechRate: settingsRef.current.speechRate,
+              orbIntensity: settingsRef.current.orbIntensity,
+              zenMode: settingsRef.current.zenMode,
+              soundEffects: settingsRef.current.soundEffects,
+              reducedMotion: settingsRef.current.reducedMotion,
+              overlayEnabled: settingsRef.current.overlayEnabled,
+              wakeWordEnabled: settingsRef.current.wakeWordEnabled,
+              history: messagesRef.current.slice(-12),
+              primeContacts: settingsRef.current.primeContacts,
+              deviceState: deviceStateRef.current,
+              memories: memoriesRef.current,
+            }),
+          });
+        } finally {
+          window.clearTimeout(webTimer);
+          if (activeChatAbortRef.current === abortController) {
+            activeChatAbortRef.current = null;
+          }
+        }
         const data = await parseJsonSafely<{
           text?: string;
           error?: string;
@@ -1733,10 +1785,23 @@ export function App() {
         }
         setStatusText('Tap to talk with MOSHI');
       } catch (err: unknown) {
-        const errMsg = err instanceof Error ? err.message : 'Unable to reach MOSHI';
-        setStatusText(`Error: ${errMsg}`);
-        appendMessage({ text: `Error: ${errMsg}`, isUser: false });
+        if (err instanceof Error && err.name === 'AbortError') {
+          setStatusText('Request cancelled or timed out.');
+          appendMessage({
+            text: 'Request cancelled or timed out after 45s. Tap Send to retry.',
+            isUser: false,
+          });
+        } else if (err instanceof Error && err.message === '__CHAT_CANCELLED__') {
+          setStatusText('Cancelled — Tap to talk with MOSHI');
+          appendMessage({ text: 'Cancelled while thinking.', isUser: false });
+        } else {
+          const errMsg = err instanceof Error ? err.message : 'Unable to reach MOSHI';
+          setStatusText(`Error: ${errMsg}`);
+          appendMessage({ text: `Error: ${errMsg}`, isUser: false });
+        }
       } finally {
+        activeChatRequestIdRef.current = null;
+        activeChatAbortRef.current = null;
         setIsSendingText(false);
         setActivityState(resolvePostOperationActivity(isActiveRef.current));
       }
@@ -1751,6 +1816,25 @@ export function App() {
       tryApplyVoiceSettings,
     ]
   );
+
+  const handleCancelChat = useCallback(() => {
+    const reqId = activeChatRequestIdRef.current;
+    if (reqId) {
+      activeChatRequestIdRef.current = null;
+      const pending = nativePendingChatsRef.current.get(reqId);
+      if (pending) {
+        nativePendingChatsRef.current.delete(reqId);
+        window.clearTimeout(pending.timer);
+        pending.reject(new Error('__CHAT_CANCELLED__'));
+      }
+      cancelNativeChat(reqId);
+    }
+    if (activeChatAbortRef.current) {
+      const controller = activeChatAbortRef.current;
+      activeChatAbortRef.current = null;
+      controller.abort();
+    }
+  }, []);
 
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1783,10 +1867,6 @@ export function App() {
 
   const handleStopAgent = useCallback(() => {
     stopNativeAutonomousTask();
-  }, []);
-
-  const handleConfirmAgentStep = useCallback((approved: boolean) => {
-    confirmNativeAutonomousStep(approved);
   }, []);
 
   const handleSaveSettings = (next: MoshiSettings) => {
@@ -1932,11 +2012,11 @@ export function App() {
         resolvingConfirmationId={resolvingConfirmationId}
         agentState={agentState}
         onStopAgent={handleStopAgent}
-        onConfirmAgentStep={handleConfirmAgentStep}
         onToggleMic={() => void toggleMicSession()}
         onToggleMute={handleToggleMute}
         onInterrupt={handleInterrupt}
         onSendCommand={(text) => void sendMessageOrCommand(text)}
+        onCancelChat={handleCancelChat}
         onSetVolume={(volume) => {
           const clamped = Math.max(0, Math.min(100, Math.round(volume)));
           setDeviceState((prev) => ({ ...prev, volume: clamped }));
@@ -2049,6 +2129,7 @@ export function App() {
             }
             onTextChange={setTextInput}
             onSendText={handleSendText}
+            onCancelChat={handleCancelChat}
             onToggleMute={handleToggleMute}
             onInterrupt={handleInterrupt}
             onMicPointerDown={handleMicPointerDown}
@@ -2077,7 +2158,6 @@ export function App() {
             agentState={agentState}
             onStartAgent={handleStartAgent}
             onStopAgent={handleStopAgent}
-            onConfirmAgentStep={handleConfirmAgentStep}
             onRunCommand={handleRunAutomationCommand}
           />
         )}

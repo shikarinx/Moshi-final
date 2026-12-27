@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import {
+  clearNativeMemories,
+  deleteNativeMemory,
   executeParsedNativeCommand,
   getNativeBridgeState,
   listNativeMemories,
@@ -110,6 +112,14 @@ test('Phase D native bridge wrappers degrade safely on web and dispatch validate
           calls.push(`prefs:${String(json).length}`);
           return JSON.stringify({ ok: true });
         },
+        deleteNativeMemory: (id) => {
+          calls.push(`delMem:${String(id)}`);
+          return JSON.stringify({ ok: true, deleted: true });
+        },
+        clearNativeMemories: () => {
+          calls.push('clearMem');
+          return JSON.stringify({ ok: true, cleared: true });
+        },
       },
       MoshiEvents: {},
     };
@@ -146,6 +156,8 @@ test('Phase D native bridge wrappers degrade safely on web and dispatch validate
     ]);
     assert.equal(synced.syncedCount, 1);
     assert.equal(saveMoshiPrefsToNative('{"userName":"Aarav"}').ok, true);
+    assert.equal(deleteNativeMemory('m1').ok, true);
+    assert.equal(clearNativeMemories().ok, true);
 
     let lastAmp = -1;
     const unsub = subscribeNativeEvent<{ amplitude: number }>('onAudioAmplitude', (p) => {
@@ -173,10 +185,12 @@ test('Phase D Android files, OkHttp dependency, tests, and opt-in guardrails exi
     'moshi-android/app/src/main/kotlin/com/moshi/app/ai/GeminiLiveTransport.kt',
     'moshi-android/app/src/main/kotlin/com/moshi/app/memory/MoshiMemoryDatabase.kt',
     'moshi-android/app/src/main/kotlin/com/moshi/app/voice/MoshiVoiceSessionOrchestrator.kt',
+    'moshi-android/app/src/main/kotlin/com/moshi/app/security/ScreenSafetyPolicy.kt',
     'moshi-android/app/src/test/kotlin/com/moshi/app/NativeAudioEngineRmsTest.kt',
     'moshi-android/app/src/test/kotlin/com/moshi/app/HinglishCommandParserTest.kt',
     'moshi-android/app/src/test/kotlin/com/moshi/app/GeminiLiveTransportParserTest.kt',
     'moshi-android/app/src/test/kotlin/com/moshi/app/MoshiMemoryLogicTest.kt',
+    'moshi-android/app/src/test/kotlin/com/moshi/app/ScreenSafetyPolicyTest.kt',
   ];
 
   for (const rel of requiredFiles) {
@@ -185,6 +199,35 @@ test('Phase D Android files, OkHttp dependency, tests, and opt-in guardrails exi
 
   const gradle = readFileSync(resolve(ROOT, 'moshi-android/app/build.gradle.kts'), 'utf8');
   assert.ok(gradle.includes('com.squareup.okhttp3:okhttp:4.12.0'));
+  assert.ok(gradle.includes('isDebuggable = false'), 'Release build must not be debuggable');
+  assert.ok(gradle.includes('isMinifyEnabled = true'), 'Release build must enable R8');
+  assert.ok(gradle.includes('0.4.0-phase-d'), 'versionName must align with Phase D');
+
+  const bridgeKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/bridge/MoshiNativeBridge.kt'),
+    'utf8'
+  );
+  assert.ok(bridgeKt.includes('.put("phase", "D")'));
+  assert.ok(!bridgeKt.includes('confirmAutonomousStep'), 'JS must not approve autonomous agent steps');
+  const verifyIdx = bridgeKt.indexOf('geminiAccess.verify(');
+  const saveIdx = bridgeKt.indexOf('credentialStore.saveApiKey(');
+  assert.ok(verifyIdx > -1 && saveIdx > verifyIdx, 'configureKey must verify before saving');
+
+  const bridgeTs = readFileSync(resolve(ROOT, 'src/bridge/moshiNativeBridge.ts'), 'utf8');
+  assert.ok(!bridgeTs.includes('confirmAutonomousStep'));
+  assert.ok(bridgeTs.includes('deleteNativeMemory'));
+  assert.ok(bridgeTs.includes('clearNativeMemories'));
+
+  const appTsx = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
+  assert.ok(!appTsx.includes('[[MOSHI_RUN_TASK:'), 'Chat LLM must not auto-start screen agent');
+  assert.ok(!appTsx.includes('confirmNativeAutonomousStep'));
+
+  const webViewHost = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/bridge/MoshiWebViewHost.kt'),
+    'utf8'
+  );
+  assert.ok(webViewHost.includes('setWebContentsDebuggingEnabled'));
+  assert.ok(!existsSync(resolve(ROOT, 'moshi-android/app/src/main/assets/web-fallback/index.html')));
 
   const manifest = readFileSync(
     resolve(ROOT, 'moshi-android/app/src/main/AndroidManifest.xml'),
@@ -202,6 +245,80 @@ test('Phase D Android files, OkHttp dependency, tests, and opt-in guardrails exi
     'utf8'
   );
   assert.ok(!liveTransport.includes('BidiGenerateContent?key='), 'Must never pass API key in URL query');
+  assert.ok(liveTransport.includes('import okio.ByteString'), 'Must import okio.ByteString for binary WS frames');
+  assert.ok(
+    liveTransport.includes('override fun onMessage(webSocket: WebSocket, bytes: ByteString)'),
+    'Must handle binary WebSocket frames (including setupComplete)'
+  );
+  assert.ok(liveTransport.includes('bytes.utf8()'), 'Must decode binary WS frames as UTF-8');
+
+  const geminiAccess = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/java/com/moshi/app/ai/GeminiAccess.java'),
+    'utf8'
+  );
+  assert.ok(geminiAccess.includes('CHAT_READ_TIMEOUT_MS = 30_000'), 'sendChat read timeout must be 30000ms');
+  assert.ok(geminiAccess.includes('elapsedMs='), 'sendChat must log elapsed time');
+  assert.ok(geminiAccess.includes('status='), 'sendChat must log HTTP status');
+  assert.ok(!geminiAccess.includes('LOGGER.info("sendChat model=" + candidateModel + " key='), 'Must never log API key');
+  const sendChatLogLines = geminiAccess.split('\n').filter((line) => line.includes('LOGGER.info('));
+  assert.ok(sendChatLogLines.length >= 2);
+  for (const logLine of sendChatLogLines) {
+    assert.ok(!logLine.includes('key') && !logLine.includes('Message') && !logLine.includes('text'), `Unsafe log line: ${logLine}`);
+  }
+
+  assert.ok(bridgeKt.includes('cancelNativeChat'), 'Native bridge must expose cancelNativeChat');
+  assert.ok(bridgeTs.includes('cancelNativeChat'), 'TS bridge must expose cancelNativeChat');
+  assert.ok(appTsx.includes('45000'), 'Web chat timer must be raised to 45s');
+  assert.ok(appTsx.includes('handleCancelChat'), 'App must allow cancelling chat while thinking');
+  assert.ok(appTsx.includes('memoriesLoadedRef'), 'Memory sync must wait until mount load finishes');
+  assert.ok(appTsx.includes('memories.length > 0'), 'Empty memory list must never trigger syncMemoriesToNative');
+
+  const memoryDbKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/memory/MoshiMemoryDatabase.kt'),
+    'utf8'
+  );
+  assert.ok(memoryDbKt.includes('shouldAllowSyncArray'), 'Memory DB must guard empty/invalid sync payloads');
+  assert.ok(
+    !memoryDbKt.includes('if (incomingKeys.isEmpty()) {\n                db.delete("memories", null, null)'),
+    'replaceFromJsonArray must never wipe native DB on empty array'
+  );
+
+  const policyKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/security/ScreenSafetyPolicy.kt'),
+    'utf8'
+  );
+  assert.ok(!policyKt.includes('com.Version1'), 'Stray com.Version1 package must be removed');
+
+  const mobileActionsJava = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/java/com/moshi/app/actions/MobileActions.java'),
+    'utf8'
+  );
+  assert.ok(
+    mobileActionsJava.includes('matchesAppLabelWordBoundary'),
+    'open_app must use exact or word-boundary matching'
+  );
+  assert.ok(!mobileActionsJava.includes('candidate.contains(wanted)'), 'Must remove partial contains() app matching');
+
+  const screenAgentKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/agent/MoshiScreenAgent.kt'),
+    'utf8'
+  );
+  assert.ok(
+    screenAgentKt.includes('waitForAppLaunchChange'),
+    'Agent must wait for app launch window confirmation before next screen capture'
+  );
+
+  const accSvcKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/accessibility/MoshiAccessibilityService.kt'),
+    'utf8'
+  );
+  assert.ok(accSvcKt.includes('recycleNodeSafely'), 'Must recycle AccessibilityNodeInfo nodes on API 26-32');
+  assert.ok(accSvcKt.includes('Build.VERSION_CODES.TIRAMISU'), 'Recycle must be guarded for API < 33');
+
+  const ciYml = readFileSync(resolve(ROOT, '.github/workflows/android-ci.yml'), 'utf8');
+  assert.ok(ciYml.includes('testDebugUnitTest'));
+  assert.ok(ciYml.includes('assembleDebug'));
+  assert.ok(ciYml.includes('assembleRelease'));
 });
 
 test('Three.js runtime renderer registry enables live .glb, .vrm, and .pmx model rendering', () => {

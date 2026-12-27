@@ -7,3 +7,5 @@ local.properties
 .idea/
 *.keystore
 *.jks
+*.p12
+keystore.properties

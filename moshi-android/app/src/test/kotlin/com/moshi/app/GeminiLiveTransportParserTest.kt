@@ -3,6 +3,7 @@ package com.moshi.app
 import com.moshi.app.ai.GeminiLiveTransport
 import com.moshi.app.ai.LiveServerEvent
 import com.moshi.app.ai.LiveSessionConfig
+import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,5 +56,16 @@ class GeminiLiveTransportParserTest {
 
         val badJson = GeminiLiveTransport.parseServerMessages("not-json")
         assertTrue(badJson.first() is LiveServerEvent.Error)
+    }
+
+    @Test
+    fun parsesBinaryUtf8FramesIncludingSetupComplete() {
+        val setupBytes = "{\"setupComplete\":{}}".encodeUtf8()
+        assertEquals(listOf(LiveServerEvent.SetupComplete), GeminiLiveTransport.parseServerBytes(setupBytes))
+
+        val contentBytes = """{"serverContent":{"outputTranscription":{"text":"Hello"},"turnComplete":true}}""".encodeUtf8()
+        val parsed = GeminiLiveTransport.parseServerBytes(contentBytes)
+        assertTrue(parsed.contains(LiveServerEvent.OutputTranscript("Hello")))
+        assertTrue(parsed.contains(LiveServerEvent.TurnComplete))
     }
 }

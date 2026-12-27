@@ -30,4 +30,15 @@ public class MobileActionsValidationTest {
         assertEquals("15551234567", MobileActions.normalizeInternationalDigits("001 (555) 123-4567", "US"));
         assertEquals("open whatsapp", MobileActions.normalize("  Open   WhatsApp "));
     }
+
+    @Test
+    public void matchesAppLabelOnWordBoundariesOnly() {
+        assertTrue(MobileActions.matchesAppLabelWordBoundary("WhatsApp", "whatsapp"));
+        assertTrue(MobileActions.matchesAppLabelWordBoundary("Google Maps", "maps"));
+        assertTrue(MobileActions.matchesAppLabelWordBoundary("Google Chrome", "chrome"));
+        assertFalse(MobileActions.matchesAppLabelWordBoundary("Gmail", "mail"));
+        assertFalse(MobileActions.matchesAppLabelWordBoundary("Alipay", "pay"));
+        assertFalse(MobileActions.matchesAppLabelWordBoundary("Facebook", "book"));
+        assertFalse(MobileActions.matchesAppLabelWordBoundary("WhatsApp", "ap"));
+    }
 }

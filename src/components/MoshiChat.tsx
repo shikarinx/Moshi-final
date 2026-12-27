@@ -31,6 +31,7 @@ interface MoshiChatProps {
   onConfirmTool?: (confirmationId: string, approved: boolean) => void;
   onTextChange: (val: string) => void;
   onSendText: (e: React.FormEvent) => void;
+  onCancelChat?: () => void;
   onToggleMute: () => void;
   onInterrupt: () => void;
   onMicPointerDown: () => void;
@@ -54,6 +55,7 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
   onConfirmTool,
   onTextChange,
   onSendText,
+  onCancelChat,
   onToggleMute,
   onInterrupt,
   onMicPointerDown,
@@ -210,14 +212,26 @@ export const MoshiChat: React.FC<MoshiChatProps> = ({
             placeholder="Message or command MOSHI..."
             className="flex-1 min-w-0 min-h-[42px] bg-transparent text-sm text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)] focus:outline-none"
           />
-          <button
-            type="submit"
-            disabled={!textInput.trim() || isSendingText}
-            aria-label="Send message"
-            className="moshi-primary-cta w-[42px] h-[42px] rounded-full disabled:opacity-35 flex items-center justify-center transition-opacity cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+          {isSendingText && onCancelChat ? (
+            <button
+              type="button"
+              onClick={onCancelChat}
+              aria-label="Cancel request"
+              className="h-[42px] px-3.5 rounded-full bg-[#DC2626]/20 border border-[#DC2626]/80 text-xs font-semibold text-[var(--moshi-text)] hover:bg-[#DC2626]/30 flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Cancel</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!textInput.trim() || isSendingText}
+              aria-label="Send message"
+              className="moshi-primary-cta w-[42px] h-[42px] rounded-full disabled:opacity-35 flex items-center justify-center transition-opacity cursor-pointer shrink-0"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          )}
         </form>
       </div>
     </div>

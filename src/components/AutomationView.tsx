@@ -36,7 +36,6 @@ interface AutomationViewProps {
   agentState: AutonomousAgentState | null;
   onStartAgent: (goal: string) => void;
   onStopAgent: () => void;
-  onConfirmAgentStep: (approved: boolean) => void;
   onRunCommand: (commandText: string) => void;
 }
 
@@ -98,7 +97,6 @@ export const AutomationView: React.FC<AutomationViewProps> = ({
   agentState,
   onStartAgent,
   onStopAgent,
-  onConfirmAgentStep,
   onRunCommand,
 }) => {
   const isAndroid = useMemo(() => isAndroidNativeHost(), []);
@@ -249,37 +247,19 @@ export const AutomationView: React.FC<AutomationViewProps> = ({
           </button>
         </form>
 
-        {/* Inline Sensitive Action Gate */}
+        {/* Native-Only Approval Notice */}
         {agentState?.awaitingConfirmation && (
-          <div className="rounded-2xl bg-[rgba(var(--moshi-accent-rgb),0.12)] border border-[rgba(var(--moshi-accent-rgb),0.45)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--moshi-accent)]">
-                Approval required
-              </p>
-              <p className="text-[14px] text-[var(--moshi-text)]">
-                Tap{' '}
-                <strong className="text-[var(--moshi-accent)]">
-                  &ldquo;{agentState.pendingLabel}&rdquo;
-                </strong>
-                ?
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onConfirmAgentStep(true)}
-                className="moshi-primary-cta min-h-[40px] px-5 rounded-full text-[12px] font-semibold cursor-pointer"
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                onClick={() => onConfirmAgentStep(false)}
-                className="min-h-[40px] px-5 rounded-full moshi-glass-subtle text-[12px] font-medium text-[var(--moshi-muted)] hover:text-[var(--moshi-text)] cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
+          <div className="rounded-2xl bg-[rgba(var(--moshi-accent-rgb),0.12)] border border-[rgba(var(--moshi-accent-rgb),0.45)] p-4 space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--moshi-accent)]">
+              Native approval required
+            </p>
+            <p className="text-[14px] text-[var(--moshi-text)]">
+              Pending action:{' '}
+              <strong className="text-[var(--moshi-accent)]">
+                &ldquo;{agentState.pendingLabel}&rdquo;
+              </strong>
+              . Approve or deny in MOSHI&rsquo;s native Android confirmation prompt.
+            </p>
           </div>
         )}
 
@@ -367,7 +347,7 @@ export const AutomationView: React.FC<AutomationViewProps> = ({
           <ShieldCheck className="w-4 h-4 text-[var(--moshi-accent)] shrink-0 mt-0.5" />
           <p className="leading-relaxed">
             {isAndroid
-              ? 'Runs live across apps with bounded steps and floating Notch Island Halt/Approve controls. Password fields stay masked ([password hidden]) and sensitive actions (Send, Pay, Buy, Delete) always ask for approval.'
+              ? 'Runs only after native confirmation with bounded steps and native-only Halt/Approve controls. Banking and password-manager apps are blocked, private numbers/OTPs/cards are redacted, and every non-navigation tap asks for approval.'
               : 'Web preview generates the real multi-step plan. Live tapping, typing, and scrolling across apps run inside the installed Android APK with Accessibility enabled.'}
           </p>
         </div>

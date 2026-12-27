@@ -53,4 +53,17 @@ class MoshiMemoryLogicTest {
     fun rejectsBlankKeyOrValue() {
         MemoryLogic.upsertInList(emptyList<NativeMemoryEntry>(), "   ", "value")
     }
+
+    @Test
+    fun guardsEmptyInvalidAndIncompleteSyncPayloads() {
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray(null))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray(""))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("   "))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("not-json"))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("{}"))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("[]"))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("""[{"key":" ","value":"x"}]"""))
+        assertEquals(false, MemoryLogic.shouldAllowSyncArray("""[{"key":"tea","value":""}]"""))
+        assertEquals(true, MemoryLogic.shouldAllowSyncArray("""[{"key":"tea","value":"Masala chai"}]"""))
+    }
 }

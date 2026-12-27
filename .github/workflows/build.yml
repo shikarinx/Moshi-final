@@ -1,4 +1,4 @@
-name: Build MYRA APK
+name: Build MOSHI APK
 
 on:
   push:

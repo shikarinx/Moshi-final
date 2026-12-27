@@ -20,6 +20,7 @@ import com.moshi.app.ai.LiveSessionConfig
 import com.moshi.app.character.CharacterModelManager
 import com.moshi.app.commands.HinglishCommandParser
 import com.moshi.app.legacy.VoiceLifecycleCoordinator
+import com.moshi.app.memory.MemoryLogic
 import com.moshi.app.memory.MoshiMemoryDatabase
 import com.moshi.app.security.KeystoreCredentialStore
 import com.moshi.app.voice.LiveVoiceService
@@ -27,8 +28,11 @@ import com.moshi.app.voice.MoshiVoiceSessionOrchestrator
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Validated JavaScript-to-Native bridge exposed ONLY inside the origin-locked MOSHI WebView.
@@ -54,6 +58,8 @@ class MoshiNativeBridge(
     private val onStopLiveSession: () -> Unit
 ) {
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(3)
+    private val activeChatConnections = ConcurrentHashMap<String, HttpsURLConnection>()
+    private val cancelledChatRequests = ConcurrentHashMap<String, AtomicBoolean>()
 
     @JavascriptInterface
     fun getState(): String {
@@ -123,53 +129,66 @@ class MoshiNativeBridge(
             return errorJson("MODEL_FORMAT_INVALID", "Invalid Gemini model identifier.")
         }
 
-        return try {
-            credentialStore.saveApiKey(trimmedKey)
-            val requestId = UUID.randomUUID().toString().take(12)
-            ioExecutor.execute {
-                try {
-                    geminiAccess.verify(trimmedKey, model, null)
-                    credentialStore.markVerified(model)
-                    emitEvent(
-                        "onCredentialState",
-                        JSONObject()
-                            .put("requestId", requestId)
-                            .put("ok", true)
-                            .put("isConfigured", true)
-                            .put("isVerified", true)
-                            .put("verifiedModel", model)
-                    )
-                } catch (e: GeminiAccess.Failure) {
-                    credentialStore.recordProviderError(e.code, clearVerification = true)
+        val requestId = UUID.randomUUID().toString().take(12)
+        ioExecutor.execute {
+            try {
+                // Item 8: Verify candidate key BEFORE overwriting the stored Keystore key.
+                geminiAccess.verify(trimmedKey, model, null)
+                val saved = credentialStore.saveApiKey(trimmedKey)
+                if (!saved) {
                     emitEvent(
                         "onCredentialState",
                         JSONObject()
                             .put("requestId", requestId)
                             .put("ok", false)
-                            .put("code", e.code)
-                            .put("message", e.message ?: "Key verification failed.")
+                            .put("code", "KEYSTORE_WRITE_FAILED")
+                            .put("message", "Key verified, but failed to save encrypted key.")
                     )
-                } catch (e: Exception) {
-                    val nf = GeminiAccess.networkFailure(e)
-                    credentialStore.recordProviderError(nf.code, clearVerification = false)
-                    emitEvent(
-                        "onCredentialState",
-                        JSONObject()
-                            .put("requestId", requestId)
-                            .put("ok", false)
-                            .put("code", nf.code)
-                            .put("message", nf.message ?: "Network error during verification.")
-                    )
+                    return@execute
                 }
+                credentialStore.markVerified(model)
+                emitEvent(
+                    "onCredentialState",
+                    JSONObject()
+                        .put("requestId", requestId)
+                        .put("ok", true)
+                        .put("isConfigured", true)
+                        .put("isVerified", true)
+                        .put("verifiedModel", model)
+                )
+            } catch (e: GeminiAccess.Failure) {
+                // Keep any previously saved working key intact when verification fails.
+                val existingMeta = credentialStore.metadata(model)
+                emitEvent(
+                    "onCredentialState",
+                    JSONObject()
+                        .put("requestId", requestId)
+                        .put("ok", false)
+                        .put("isConfigured", existingMeta.isConfigured)
+                        .put("isVerified", existingMeta.isVerified)
+                        .put("code", e.code)
+                        .put("message", e.message ?: "Key verification failed. Previous key was kept.")
+                )
+            } catch (e: Exception) {
+                val nf = GeminiAccess.networkFailure(e)
+                val existingMeta = credentialStore.metadata(model)
+                emitEvent(
+                    "onCredentialState",
+                    JSONObject()
+                        .put("requestId", requestId)
+                        .put("ok", false)
+                        .put("isConfigured", existingMeta.isConfigured)
+                        .put("isVerified", existingMeta.isVerified)
+                        .put("code", nf.code)
+                        .put("message", nf.message ?: "Network error during verification. Previous key was kept.")
+                )
             }
-            JSONObject()
-                .put("ok", true)
-                .put("pending", true)
-                .put("requestId", requestId)
-                .toString()
-        } catch (e: Exception) {
-            errorJson("KEYSTORE_WRITE_FAILED", e.message ?: "Failed to encrypt key.")
         }
+        return JSONObject()
+            .put("ok", true)
+            .put("pending", true)
+            .put("requestId", requestId)
+            .toString()
     }
 
     @JavascriptInterface
@@ -306,6 +325,9 @@ class MoshiNativeBridge(
         val systemPrompt = parsed.optString("systemPrompt")
         val history = parsed.optJSONArray("history")
 
+        val cancelFlag = AtomicBoolean(false)
+        cancelledChatRequests[reqId] = cancelFlag
+
         ioExecutor.execute {
             try {
                 val reply = geminiAccess.sendChat(
@@ -313,9 +335,18 @@ class MoshiNativeBridge(
                     model,
                     systemPrompt,
                     history,
-                    message,
-                    null
-                )
+                    message
+                ) { connection ->
+                    if (connection != null) {
+                        activeChatConnections[reqId] = connection
+                        if (cancelFlag.get()) {
+                            connection.disconnect()
+                        }
+                    } else {
+                        activeChatConnections.remove(reqId)
+                    }
+                }
+                if (cancelFlag.get()) return@execute
                 emitEvent(
                     "onNativeChatResult",
                     JSONObject()
@@ -324,6 +355,7 @@ class MoshiNativeBridge(
                         .put("text", reply)
                 )
             } catch (e: GeminiAccess.Failure) {
+                if (cancelFlag.get()) return@execute
                 credentialStore.recordProviderError(
                     e.code,
                     clearVerification = e.status == 401 || e.status == 403
@@ -337,6 +369,7 @@ class MoshiNativeBridge(
                         .put("message", e.message ?: "Gemini request failed.")
                 )
             } catch (e: Exception) {
+                if (cancelFlag.get()) return@execute
                 val nf = GeminiAccess.networkFailure(e)
                 emitEvent(
                     "onNativeChatResult",
@@ -346,9 +379,30 @@ class MoshiNativeBridge(
                         .put("code", nf.code)
                         .put("message", nf.message ?: "Could not reach Gemini.")
                 )
+            } finally {
+                activeChatConnections.remove(reqId)
+                cancelledChatRequests.remove(reqId)
             }
         }
         return JSONObject().put("ok", true).put("pending", true).put("requestId", reqId).toString()
+    }
+
+    @JavascriptInterface
+    fun cancelNativeChat(requestId: String?): String {
+        val reqId = requestId?.trim().orEmpty()
+        if (!reqId.matches(ACTION_ID_PATTERN)) {
+            return errorJson("INVALID_REQUEST_ID", "Invalid chat request ID.")
+        }
+        cancelledChatRequests[reqId]?.set(true)
+        activeChatConnections.remove(reqId)?.let { conn ->
+            Thread({
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+            }, "moshi-chat-cancel").apply { isDaemon = true }.start()
+        }
+        return JSONObject().put("ok", true).put("cancelled", true).put("requestId", reqId).toString()
     }
 
     @JavascriptInterface
@@ -561,6 +615,13 @@ class MoshiNativeBridge(
         if (payload.length > MAX_SYNC_BYTES) {
             return errorJson("PAYLOAD_TOO_LARGE", "Memory sync payload exceeds limit.")
         }
+        if (!MemoryLogic.shouldAllowSyncArray(payload)) {
+            return JSONObject()
+                .put("ok", true)
+                .put("syncedCount", 0)
+                .put("skippedEmpty", true)
+                .toString()
+        }
         val imported = memoryDatabase.replaceFromJsonArray(payload)
         return JSONObject().put("ok", true).put("syncedCount", imported).toString()
     }
@@ -697,9 +758,6 @@ class MoshiNativeBridge(
 
     @JavascriptInterface
     fun stopAutonomousTask(): String = screenAgent.stop().toString()
-
-    @JavascriptInterface
-    fun confirmAutonomousStep(approved: Boolean): String = screenAgent.confirmStep(approved).toString()
 
     @JavascriptInterface
     fun getAutonomousTaskState(): String = screenAgent.getStateJson().toString()

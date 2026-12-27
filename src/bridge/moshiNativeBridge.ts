@@ -93,6 +93,7 @@ interface RawMoshiNativeInterface {
   clearKey?: () => string;
   mintLiveToken?: () => string;
   sendNativeChat?: (requestId: string, payloadJson: string) => string;
+  cancelNativeChat?: (requestId: string) => string;
   mobileAction?: (id: string, name: string, argsJson: string) => string;
   cancelMobileAction?: (id: string) => string;
   startLiveSession?: () => string;
@@ -121,7 +122,6 @@ interface RawMoshiNativeInterface {
   getScreenContext?: () => string;
   startAutonomousTask?: (goal: string) => string;
   stopAutonomousTask?: () => string;
-  confirmAutonomousStep?: (approved: boolean) => string;
   getAutonomousTaskState?: () => string;
 }
 
@@ -270,6 +270,17 @@ export function sendNativeChat(
   );
 }
 
+export function cancelNativeChat(requestId: string): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.cancelNativeChat) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native chat cancel requires Android host.' };
+  }
+  return parseAck(
+    host.MoshiNative.cancelNativeChat(requestId),
+    'Native chat cancel failed.'
+  );
+}
+
 export function requestNativeCharacterImport(): BridgeAck {
   const host = getHostWindow();
   if (!host?.MoshiNative?.requestCharacterImport) {
@@ -376,6 +387,32 @@ export function syncMemoriesToNative(memories: MemoryEntry[]): BridgeAck {
   return parseAck(
     host.MoshiNative.syncMemoriesFromWeb(JSON.stringify(memories)),
     'Failed to sync memories to Android SQLite.'
+  );
+}
+
+export function deleteNativeMemory(id: string): BridgeAck {
+  const clean = id.trim();
+  if (!clean || clean.length > 80) {
+    return { ok: false, code: 'INVALID_MEMORY_ID', message: 'Invalid memory identifier.' };
+  }
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.deleteNativeMemory) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native SQLite delete requires Android host.' };
+  }
+  return parseAck(
+    host.MoshiNative.deleteNativeMemory(clean),
+    'Failed to delete memory from Android SQLite.'
+  );
+}
+
+export function clearNativeMemories(): BridgeAck {
+  const host = getHostWindow();
+  if (!host?.MoshiNative?.clearNativeMemories) {
+    return { ok: false, code: 'WEB_HOST', message: 'Native SQLite clear requires Android host.' };
+  }
+  return parseAck(
+    host.MoshiNative.clearNativeMemories(),
+    'Failed to request clearing Android SQLite memories.'
   );
 }
 
@@ -525,17 +562,6 @@ export function stopNativeAutonomousTask(): BridgeAck {
     return { ok: false, code: 'WEB_HOST', message: 'Requires Android host.' };
   }
   return parseAck(host.MoshiNative.stopAutonomousTask(), 'Failed to stop autonomous agent.');
-}
-
-export function confirmNativeAutonomousStep(approved: boolean): BridgeAck {
-  const host = getHostWindow();
-  if (!host?.MoshiNative?.confirmAutonomousStep) {
-    return { ok: false, code: 'WEB_HOST', message: 'Requires Android host.' };
-  }
-  return parseAck(
-    host.MoshiNative.confirmAutonomousStep(approved),
-    'Failed to send confirmation to autonomous agent.'
-  );
 }
 
 export function getNativeAutonomousTaskState(): AutonomousAgentState | null {

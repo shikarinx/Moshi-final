@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -59,7 +60,15 @@ public final class LiveVoiceService extends Service {
     private static volatile boolean agentActive = false;
     private static volatile boolean agentConfirmVisible = false;
     private static volatile String agentConfirmTitle = "";
+    private static volatile Rect overlayScreenRect = new Rect();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    public static boolean isPointInsideOverlay(float x, float y) {
+        if (!overlayVisible) return false;
+        Rect r = overlayScreenRect;
+        if (r == null || r.isEmpty()) return false;
+        return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    }
 
     private WindowManager windows;
     private LinearLayout rootIsland;
@@ -425,6 +434,11 @@ public final class LiveVoiceService extends Service {
             );
             layout.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             layout.y = statusBarClearancePx();
+            rootIsland.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                int[] loc = new int[2];
+                v.getLocationOnScreen(loc);
+                overlayScreenRect = new Rect(loc[0], loc[1], loc[0] + v.getWidth(), loc[1] + v.getHeight());
+            });
             if (windows != null) {
                 windows.addView(rootIsland, layout);
                 overlayVisible = true;
@@ -642,6 +656,7 @@ public final class LiveVoiceService extends Service {
         pillLabelView = null;
         captionView = null;
         overlayVisible = false;
+        overlayScreenRect = new Rect();
         voiceActive = false;
         agentActive = false;
         agentConfirmVisible = false;

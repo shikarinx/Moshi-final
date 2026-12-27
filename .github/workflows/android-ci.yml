@@ -90,3 +90,19 @@ jobs:
           name: moshi-android-debug-apk
           path: moshi-android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Build Release APK (R8 enabled)
+        working-directory: moshi-android
+        env:
+          MOSHI_RELEASE_STORE_FILE: ${{ secrets.MOSHI_RELEASE_STORE_FILE }}
+          MOSHI_RELEASE_STORE_PASSWORD: ${{ secrets.MOSHI_RELEASE_STORE_PASSWORD }}
+          MOSHI_RELEASE_KEY_ALIAS: ${{ secrets.MOSHI_RELEASE_KEY_ALIAS }}
+          MOSHI_RELEASE_KEY_PASSWORD: ${{ secrets.MOSHI_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: moshi-android-release-apk
+          path: moshi-android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

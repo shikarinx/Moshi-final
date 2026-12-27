@@ -1,11 +1,8 @@
 package com.moshi.app.legacy
 
 /**
- * PHASE D INTEGRATION SLOT — OLD MYRA CommandParser.kt & AppCommand.kt
- *
- * Compatible mirror of com.myra.assistant.model.AppCommand so Phase D can port
- * offline Hindi/Hinglish/English command parsing and route sensitive commands
- * through MobileActions confirmation gates.
+ * Shared contract implemented by HinglishCommandParser.kt for offline
+ * Hindi/Hinglish/English command parsing routed through native confirmation gates.
  */
 data class ParsedAppCommand(
     val type: String,
@@ -15,11 +12,4 @@ data class ParsedAppCommand(
 
 interface CommandParserContract {
     fun parse(text: String): ParsedAppCommand?
-}
-
-/**
- * Phase C placeholder parser; delegates to Phase D integration.
- */
-class PendingPhaseDCommandParserSlot : CommandParserContract {
-    override fun parse(text: String): ParsedAppCommand? = null
 }

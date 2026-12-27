@@ -148,16 +148,39 @@ class DeviceControlExecutor(
         val result = MoshiAccessibilityService.tapByText(target, confirmed = false)
         if (result.requiresConfirmation) {
             val label = result.matchedLabel.ifBlank { target }
+            val binding = result.binding
+            if (binding == null) {
+                return status("unavailable", "TAP_TEXT", "Could not bind tap target for approval.")
+            }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                AlertDialog.Builder(activity)
+                val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                var decided = false
+                val dialog = AlertDialog.Builder(activity)
                     .setTitle("Confirm screen tap")
-                    .setMessage("MOSHI wants to tap \"$label\" on your screen. Continue?")
+                    .setMessage(result.message + "\n\nApp: ${binding.packageName}\nThis request expires in 30 seconds (denied by default).")
                     .setPositiveButton("Tap") { _, _ ->
-                        MoshiAccessibilityService.tapByText(label, confirmed = true)
+                        if (!decided) {
+                            decided = true
+                            MoshiAccessibilityService.tapBound(binding)
+                        }
                     }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                    .setNegativeButton("Cancel") { _, _ ->
+                        decided = true
+                    }
+                    .setOnCancelListener {
+                        decided = true
+                    }
+                    .create()
+                val timeoutRunnable = Runnable {
+                    if (!decided && dialog.isShowing) {
+                        decided = true
+                        dialog.dismiss()
+                    }
+                }
+                dialog.setOnDismissListener { handler.removeCallbacks(timeoutRunnable) }
+                dialog.show()
+                handler.postDelayed(timeoutRunnable, com.moshi.app.security.ScreenSafetyPolicy.APPROVAL_TIMEOUT_MS)
             }
             return JSONObject()
                 .put("status", "requires_confirmation")

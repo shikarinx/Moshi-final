@@ -8,6 +8,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -184,6 +185,15 @@ class GeminiLiveTransport(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    handleServerFrame(gen, text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    // Gemini Live may send JSON frames (including setupComplete) as binary WebSocket frames.
+                    handleServerFrame(gen, bytes.utf8())
+                }
+
+                private fun handleServerFrame(gen: Int, text: String) {
                     if (gen != connectGeneration.get()) return
                     val events = parseServerMessages(text)
                     for (event in events) {
@@ -554,6 +564,10 @@ class GeminiLiveTransport(
 
             return JSONObject().put("setup", setup).toString()
         }
+
+        @JvmStatic
+        fun parseServerBytes(bytes: ByteString): List<LiveServerEvent> =
+            parseServerMessages(bytes.utf8())
 
         /**
          * Pure JVM-testable BidiGenerateContent JSON parser.

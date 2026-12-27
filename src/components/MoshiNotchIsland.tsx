@@ -62,11 +62,11 @@ interface MoshiNotchIslandProps {
   resolvingConfirmationId?: string | null;
   agentState?: AutonomousAgentState | null;
   onStopAgent?: () => void;
-  onConfirmAgentStep?: (approved: boolean) => void;
   onToggleMic: () => void;
   onToggleMute: () => void;
   onInterrupt: () => void;
   onSendCommand: (text: string) => void;
+  onCancelChat?: () => void;
   onSetVolume: (volume: number) => void;
   onSelectAccentTone?: (tone: AccentTone) => void;
   onSelectOutfit: (outfit: OutfitId) => void;
@@ -129,11 +129,11 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
   resolvingConfirmationId,
   agentState,
   onStopAgent,
-  onConfirmAgentStep,
   onToggleMic,
   onToggleMute,
   onInterrupt,
   onSendCommand,
+  onCancelChat,
   onSetVolume,
   onSelectAccentTone,
   onConfirmTool,
@@ -440,26 +440,10 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                     </button>
                   </div>
                   {agentState.awaitingConfirmation && (
-                    <div className="space-y-2 pt-1.5 border-t border-[var(--moshi-divider)]">
+                    <div className="space-y-1 pt-1.5 border-t border-[var(--moshi-divider)]">
                       <p className="text-xs text-[var(--moshi-accent)]">
-                        Approve tap on &ldquo;{agentState.pendingLabel}&rdquo;?
+                        Confirm &ldquo;{agentState.pendingLabel}&rdquo; in MOSHI&rsquo;s native prompt.
                       </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onConfirmAgentStep?.(true)}
-                          className="moshi-primary-cta flex-1 min-h-[34px] rounded-xl text-[11px] font-mono uppercase cursor-pointer"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onConfirmAgentStep?.(false)}
-                          className="moshi-glass-subtle flex-1 min-h-[34px] rounded-xl text-[11px] font-mono uppercase text-[var(--moshi-muted)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
                     </div>
                   )}
                 </div>
@@ -536,14 +520,26 @@ export const MoshiNotchIsland: React.FC<MoshiNotchIslandProps> = ({
                   aria-label="Ask MOSHI or run a command"
                   className="moshi-glass-input flex-1 min-w-0 min-h-[40px] px-3.5 rounded-full text-xs text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)]"
                 />
-                <button
-                  type="submit"
-                  disabled={!commandInput.trim() || isSendingText}
-                  aria-label="Send command"
-                  className="moshi-primary-cta w-[40px] h-[40px] rounded-full hover:brightness-110 disabled:opacity-35 flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
+                {isSendingText && onCancelChat ? (
+                  <button
+                    type="button"
+                    onClick={onCancelChat}
+                    aria-label="Cancel request"
+                    className="h-[40px] px-3 rounded-full bg-[#DC2626]/20 border border-[#DC2626]/80 text-xs font-semibold text-[var(--moshi-text)] hover:bg-[#DC2626]/30 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Cancel</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!commandInput.trim() || isSendingText}
+                    aria-label="Send command"
+                    className="moshi-primary-cta w-[40px] h-[40px] rounded-full hover:brightness-110 disabled:opacity-35 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </form>
 
               {/* Controls */}

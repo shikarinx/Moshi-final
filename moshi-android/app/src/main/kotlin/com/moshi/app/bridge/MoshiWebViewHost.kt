@@ -3,6 +3,7 @@ package com.moshi.app.bridge
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -27,7 +28,6 @@ import androidx.webkit.WebViewAssetLoader
 object MoshiWebViewHost {
     const val ALLOWED_ORIGIN = "https://appassets.androidplatform.net"
     const val WEB_ENTRY_URL = "$ALLOWED_ORIGIN/assets/web/index.html"
-    const val FALLBACK_ENTRY_URL = "$ALLOWED_ORIGIN/assets/web-fallback/index.html"
 
     interface Callbacks {
         fun onPageReady(url: String)
@@ -72,6 +72,9 @@ object MoshiWebViewHost {
             setAcceptCookie(false)
             setAcceptThirdPartyCookies(webView, false)
         }
+
+        val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        WebView.setWebContentsDebuggingEnabled(isDebuggable)
 
         webView.setBackgroundColor(Color.parseColor("#060A0F"))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
@@ -155,12 +158,5 @@ object MoshiWebViewHost {
         }
     }
 
-    fun resolveEntryUrl(context: Context): String {
-        return try {
-            val webAssets = context.assets.list("web") ?: emptyArray()
-            if (webAssets.contains("index.html")) WEB_ENTRY_URL else FALLBACK_ENTRY_URL
-        } catch (_: Exception) {
-            FALLBACK_ENTRY_URL
-        }
-    }
+    fun resolveEntryUrl(@Suppress("UNUSED_PARAMETER") context: Context): String = WEB_ENTRY_URL
 }
