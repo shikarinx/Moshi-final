@@ -5,11 +5,15 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -134,6 +138,65 @@ public final class GeminiAccess {
         return new Failure("GOOGLE_HTTP_ERROR", status, "Google returned HTTP " + status + ".");
     }
 
+    public static Failure networkFailure(Throwable t) {
+        if (t instanceof SocketTimeoutException) {
+            return new Failure(
+                "NETWORK_TIMEOUT",
+                0,
+                "Connection to Gemini timed out. Check your Wi-Fi/mobile data (or VPN) and try again."
+            );
+        }
+        if (t instanceof UnknownHostException) {
+            return new Failure(
+                "NETWORK_DNS_ERROR",
+                0,
+                "Could not reach Gemini (DNS/offline). Check your internet connection."
+            );
+        }
+        if (t instanceof SSLException) {
+            return new Failure(
+                "NETWORK_TLS_ERROR",
+                0,
+                "Secure connection to Gemini failed. Check your device date/time or network."
+            );
+        }
+        if (t instanceof ConnectException) {
+            return new Failure(
+                "NETWORK_CONNECT_ERROR",
+                0,
+                "Unable to connect to Gemini servers. Check your internet connection."
+            );
+        }
+        String msg = t != null && t.getMessage() != null ? t.getMessage().trim() : "";
+        if (msg.equalsIgnoreCase("timeout")) {
+            return new Failure(
+                "NETWORK_TIMEOUT",
+                0,
+                "Connection to Gemini timed out. Check your Wi-Fi/mobile data (or VPN) and try again."
+            );
+        }
+        return new Failure(
+            "NETWORK_ERROR",
+            0,
+            msg.isEmpty() ? "Could not reach Gemini. Please check your internet connection." : msg
+        );
+    }
+
+    private static boolean isRetryableStatus(int status) {
+        return status == 404 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+    }
+
+    private static boolean isTransientNetworkError(Throwable t) {
+        if (t instanceof SocketTimeoutException || t instanceof ConnectException) {
+            return true;
+        }
+        if (t instanceof UnknownHostException || t instanceof SSLException) {
+            return false;
+        }
+        String msg = t != null && t.getMessage() != null ? t.getMessage().toLowerCase(Locale.ROOT) : "";
+        return msg.contains("timeout") || msg.contains("reset") || msg.contains("abort") || msg.contains("eof");
+    }
+
     public void verify(String key, String model, ConnectionObserver observer) throws Exception {
         if (key == null || !key.matches("[A-Za-z0-9._-]{20,300}")) {
             throw new Failure("KEY_FORMAT_INVALID", 0, "Enter a complete Gemini API key without spaces.");
@@ -146,7 +209,7 @@ public final class GeminiAccess {
             ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
             : new String[]{model, "gemini-4-hydrogen", "gemini-helium"};
 
-        Failure lastNotFound = null;
+        Failure lastFailure = null;
         for (String candidateModel : candidatesOrder) {
             HttpsURLConnection connection = null;
             try {
@@ -154,20 +217,18 @@ public final class GeminiAccess {
                 if (observer != null) observer.opened(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("GET");
-                connection.setConnectTimeout(10_000);
-                connection.setReadTimeout(12_000);
+                connection.setConnectTimeout(8_000);
+                connection.setReadTimeout(10_000);
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setRequestProperty("x-goog-api-key", key);
 
                 int status = connection.getResponseCode();
                 if (status < 200 || status >= 300) {
                     Failure f = failure(status, read(connection.getErrorStream(), 65_536));
-                    if (status == 404) {
-                        lastNotFound = new Failure(
-                            f.code,
-                            status,
-                            "Model '" + candidateModel + "' not found for your key."
-                        );
+                    if (isRetryableStatus(status)) {
+                        lastFailure = status == 404
+                            ? new Failure(f.code, status, "Model '" + candidateModel + "' not found for your key.")
+                            : f;
                         continue;
                     }
                     throw f;
@@ -192,13 +253,19 @@ public final class GeminiAccess {
                     );
                 }
                 return;
+            } catch (IOException io) {
+                Failure nf = networkFailure(io);
+                lastFailure = nf;
+                if (!isTransientNetworkError(io)) {
+                    throw nf;
+                }
             } finally {
                 if (connection != null) connection.disconnect();
                 if (observer != null) observer.opened(null);
             }
         }
-        throw lastNotFound != null
-            ? lastNotFound
+        throw lastFailure != null
+            ? lastFailure
             : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini text model found for your key.");
     }
 
@@ -335,7 +402,7 @@ public final class GeminiAccess {
             ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
             : new String[]{safeModel, "gemini-4-hydrogen", "gemini-helium"};
 
-        Failure lastNotFound = null;
+        Failure lastFailure = null;
         for (String candidateModel : candidatesOrder) {
             HttpsURLConnection connection = null;
             try {
@@ -346,8 +413,8 @@ public final class GeminiAccess {
                 if (observer != null) observer.opened(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
-                connection.setConnectTimeout(12_000);
-                connection.setReadTimeout(20_000);
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(14_000);
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setRequestProperty("x-goog-api-key", key);
@@ -359,12 +426,10 @@ public final class GeminiAccess {
                 int status = connection.getResponseCode();
                 if (status < 200 || status >= 300) {
                     Failure f = failure(status, read(connection.getErrorStream(), 65_536));
-                    if (status == 404) {
-                        lastNotFound = new Failure(
-                            f.code,
-                            status,
-                            "Model '" + candidateModel + "' not found for your key."
-                        );
+                    if (isRetryableStatus(status)) {
+                        lastFailure = status == 404
+                            ? new Failure(f.code, status, "Model '" + candidateModel + "' not found for your key.")
+                            : f;
                         continue;
                     }
                     throw f;
@@ -388,13 +453,19 @@ public final class GeminiAccess {
                     }
                 }
                 return new JSONObject(rawText);
+            } catch (IOException io) {
+                Failure nf = networkFailure(io);
+                lastFailure = nf;
+                if (!isTransientNetworkError(io)) {
+                    throw nf;
+                }
             } finally {
                 if (connection != null) connection.disconnect();
                 if (observer != null) observer.opened(null);
             }
         }
-        throw lastNotFound != null
-            ? lastNotFound
+        throw lastFailure != null
+            ? lastFailure
             : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini planner model found for your key.");
     }
 
@@ -458,10 +529,20 @@ public final class GeminiAccess {
             ? new String[]{"gemini-4-hydrogen", "gemini-helium"}
             : new String[]{safeModel, "gemini-4-hydrogen", "gemini-helium"};
 
-        Failure lastNotFound = null;
+        Failure lastFailure = null;
         for (String candidateModel : candidatesOrder) {
             HttpsURLConnection connection = null;
             try {
+                JSONObject requestBody = new JSONObject(body.toString());
+                if ("gemini-4-hydrogen".equals(candidateModel)) {
+                    requestBody.put(
+                        "generationConfig",
+                        new JSONObject().put(
+                            "thinkingConfig",
+                            new JSONObject().put("thinkingLevel", "LOW")
+                        )
+                    );
+                }
                 String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
                     + candidateModel
                     + ":generateContent";
@@ -469,25 +550,23 @@ public final class GeminiAccess {
                 if (observer != null) observer.opened(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
-                connection.setConnectTimeout(12_000);
-                connection.setReadTimeout(25_000);
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(14_000);
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setRequestProperty("x-goog-api-key", key);
 
                 try (OutputStream out = connection.getOutputStream()) {
-                    out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    out.write(requestBody.toString().getBytes(StandardCharsets.UTF_8));
                 }
 
                 int status = connection.getResponseCode();
                 if (status < 200 || status >= 300) {
                     Failure f = failure(status, read(connection.getErrorStream(), 65_536));
-                    if (status == 404) {
-                        lastNotFound = new Failure(
-                            f.code,
-                            status,
-                            "Model '" + candidateModel + "' not found for your key."
-                        );
+                    if (isRetryableStatus(status)) {
+                        lastFailure = status == 404
+                            ? new Failure(f.code, status, "Model '" + candidateModel + "' not found for your key.")
+                            : f;
                         continue;
                     }
                     throw f;
@@ -511,13 +590,19 @@ public final class GeminiAccess {
                 }
                 String resultText = reply.toString().trim();
                 return resultText.isEmpty() ? "I'm here — say that again?" : resultText;
+            } catch (IOException io) {
+                Failure nf = networkFailure(io);
+                lastFailure = nf;
+                if (!isTransientNetworkError(io)) {
+                    throw nf;
+                }
             } finally {
                 if (connection != null) connection.disconnect();
                 if (observer != null) observer.opened(null);
             }
         }
-        throw lastNotFound != null
-            ? lastNotFound
+        throw lastFailure != null
+            ? lastFailure
             : new Failure("MODEL_UNAVAILABLE", 404, "No supported Gemini text model found for your key.");
     }
 

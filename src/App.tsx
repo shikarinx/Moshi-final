@@ -624,6 +624,7 @@ export function App() {
     const unsubLiveState = subscribeNativeEvent<{
       running?: boolean;
       setupComplete?: boolean;
+      statusText?: string;
     }>(
       'onLiveServiceState',
       (payload) => {
@@ -636,7 +637,11 @@ export function App() {
           nativeLastErrorRef.current = null;
           setMicPermission('granted');
           setActivityState('LISTENING');
-          setStatusText(setupReady ? 'Listening...' : 'Connecting native voice...');
+          setStatusText(
+            setupReady
+              ? 'Listening...'
+              : payload.statusText?.trim() || 'Connecting native voice...'
+          );
           if (setupReady && pendingLiveConfirmRef.current) {
             const pendingConfirm = pendingLiveConfirmRef.current;
             pendingLiveConfirmRef.current = null;
@@ -707,7 +712,12 @@ export function App() {
       if (payload.ok) {
         pending.resolve(payload.text || "I'm here — say that again?");
       } else {
-        pending.reject(new Error(payload.message || 'Gemini request failed.'));
+        const rawMsg = (payload.message || '').trim();
+        const friendly =
+          !rawMsg || rawMsg.toLowerCase() === 'timeout'
+            ? 'Connection to Gemini timed out. Check your Wi-Fi/mobile data (or VPN) and try again.'
+            : rawMsg;
+        pending.reject(new Error(friendly));
       }
     });
     const initialAgent = getNativeAutonomousTaskState();
@@ -1606,8 +1616,12 @@ export function App() {
           const rawReply = await new Promise<string>((resolve, reject) => {
             const timer = window.setTimeout(() => {
               nativePendingChatsRef.current.delete(reqId);
-              reject(new Error('Gemini request timed out.'));
-            }, 30000);
+              reject(
+                new Error(
+                  'Connection to Gemini timed out. Check your Wi-Fi/mobile data (or VPN) and try again.'
+                )
+              );
+            }, 40000);
             nativePendingChatsRef.current.set(reqId, { resolve, reject, timer });
             const ack = sendNativeChat(reqId, {
               message: trimmed,

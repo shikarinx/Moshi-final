@@ -170,6 +170,18 @@ class MainActivity : ComponentActivity() {
             geminiAccess = geminiAccess,
             lifecycleCoordinator = lifecycleCoordinator,
             events = object : VoiceSessionEvents {
+                override fun onStatusMessage(message: String) {
+                    if (::bridge.isInitialized) {
+                        bridge.emitEvent(
+                            "onLiveServiceState",
+                            JSONObject()
+                                .put("running", true)
+                                .put("setupComplete", false)
+                                .put("statusText", message)
+                        )
+                    }
+                }
+
                 override fun onSetupComplete() {
                     if (::bridge.isInitialized) {
                         bridge.emitEvent(

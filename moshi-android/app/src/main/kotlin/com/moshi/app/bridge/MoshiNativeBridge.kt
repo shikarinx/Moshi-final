@@ -53,7 +53,7 @@ class MoshiNativeBridge(
     private val onStartLiveSession: (LiveSessionConfig?) -> Boolean,
     private val onStopLiveSession: () -> Unit
 ) {
-    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(3)
 
     @JavascriptInterface
     fun getState(): String {
@@ -150,14 +150,15 @@ class MoshiNativeBridge(
                             .put("message", e.message ?: "Key verification failed.")
                     )
                 } catch (e: Exception) {
-                    credentialStore.recordProviderError("NETWORK_ERROR", clearVerification = false)
+                    val nf = GeminiAccess.networkFailure(e)
+                    credentialStore.recordProviderError(nf.code, clearVerification = false)
                     emitEvent(
                         "onCredentialState",
                         JSONObject()
                             .put("requestId", requestId)
                             .put("ok", false)
-                            .put("code", "NETWORK_ERROR")
-                            .put("message", e.message ?: "Network error during verification.")
+                            .put("code", nf.code)
+                            .put("message", nf.message ?: "Network error during verification.")
                     )
                 }
             }
@@ -208,13 +209,14 @@ class MoshiNativeBridge(
                         .put("message", e.message ?: "Verification failed.")
                 )
             } catch (e: Exception) {
+                val nf = GeminiAccess.networkFailure(e)
                 emitEvent(
                     "onCredentialState",
                     JSONObject()
                         .put("requestId", requestId)
                         .put("ok", false)
-                        .put("code", "NETWORK_ERROR")
-                        .put("message", e.message ?: "Network error.")
+                        .put("code", nf.code)
+                        .put("message", nf.message ?: "Network error.")
                 )
             }
         }
@@ -257,13 +259,14 @@ class MoshiNativeBridge(
                         .put("message", e.message ?: "Failed to mint Live API token.")
                 )
             } catch (e: Exception) {
+                val nf = GeminiAccess.networkFailure(e)
                 emitEvent(
                     "onLiveToken",
                     JSONObject()
                         .put("requestId", requestId)
                         .put("ok", false)
-                        .put("code", "TOKEN_MINT_ERROR")
-                        .put("message", e.message ?: "Could not mint Live API token.")
+                        .put("code", nf.code)
+                        .put("message", nf.message ?: "Could not mint Live API token.")
                 )
             }
         }
@@ -334,13 +337,14 @@ class MoshiNativeBridge(
                         .put("message", e.message ?: "Gemini request failed.")
                 )
             } catch (e: Exception) {
+                val nf = GeminiAccess.networkFailure(e)
                 emitEvent(
                     "onNativeChatResult",
                     JSONObject()
                         .put("requestId", reqId)
                         .put("ok", false)
-                        .put("code", "NETWORK_ERROR")
-                        .put("message", e.message ?: "Could not reach Gemini.")
+                        .put("code", nf.code)
+                        .put("message", nf.message ?: "Could not reach Gemini.")
                 )
             }
         }

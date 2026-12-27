@@ -2,6 +2,7 @@ package com.moshi.app.ai
 
 import android.util.Base64
 import com.moshi.app.security.KeystoreCredentialStore
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -10,11 +11,17 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 
 data class LiveSessionConfig(
     val modelId: String = "models/gemini-4-live",
@@ -40,6 +47,7 @@ sealed class LiveServerEvent {
 }
 
 interface GeminiLiveListener {
+    fun onConnectionStage(stage: String) {}
     fun onSetupComplete()
     fun onAudioPcm24k(pcmBytes: ByteArray)
     fun onOutputTranscript(text: String)
@@ -61,8 +69,18 @@ class GeminiLiveTransport(
     private val geminiAccess: GeminiAccess,
     private val listener: GeminiLiveListener
 ) {
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            // Prefer IPv4 on Android Wi-Fi/mobile networks where broken IPv6 routes stall TLS/WS handshakes.
+            return all.sortedBy { addr -> if (addr is Inet4Address) 0 else 1 }
+        }
+    }
+
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+        .dns(ipv4FirstDns)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
@@ -91,7 +109,16 @@ class GeminiLiveTransport(
         private set
 
     @Volatile
+    var connectionStage: String = "idle"
+        private set
+
+    @Volatile
     private var reconnectAttempts: Int = 0
+
+    private fun updateStage(stage: String) {
+        connectionStage = stage
+        listener.onConnectionStage(stage)
+    }
 
     fun connect(config: LiveSessionConfig = LiveSessionConfig()) {
         if (isConnected || isConnecting) return
@@ -105,6 +132,7 @@ class GeminiLiveTransport(
         }
         isSetupComplete = false
         isConnecting = true
+        updateStage("Opening voice socket...")
         val gen = connectGeneration.incrementAndGet()
         synchronized(preSetupAudioBuffer) {
             if (resetRetries) {
@@ -115,6 +143,7 @@ class GeminiLiveTransport(
         val readResult = credentialStore.readApiKey()
         if (readResult !is KeystoreCredentialStore.ReadResult.Present) {
             isConnecting = false
+            updateStage("idle")
             val message = when (readResult) {
                 is KeystoreCredentialStore.ReadResult.Corrupted -> readResult.reason
                 else -> "Gemini API key not configured. Add it in native Settings."
@@ -135,18 +164,22 @@ class GeminiLiveTransport(
             val socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (gen != connectGeneration.get()) {
-                        webSocket.close(1000, "Cancelled")
+                        webSocket.cancel()
                         return
                     }
                     isConnecting = false
                     isConnected = true
+                    updateStage("Handshaking with Gemini Live...")
                     val sent = webSocket.send(buildSetupPayload(activeConfig))
                     if (!sent) {
                         isConnected = false
+                        updateStage("idle")
                         listener.onError(
                             "LIVE_SETUP_FAILED",
                             "Failed to send Gemini Live setup payload."
                         )
+                    } else {
+                        updateStage("Waiting for Gemini Live ready...")
                     }
                 }
 
@@ -158,6 +191,7 @@ class GeminiLiveTransport(
                             LiveServerEvent.SetupComplete -> {
                                 reconnectAttempts = 0
                                 isSetupComplete = true
+                                updateStage("ready")
                                 flushBufferedAudio()
                                 listener.onSetupComplete()
                             }
@@ -207,9 +241,10 @@ class GeminiLiveTransport(
                     isSetupComplete = false
                     if (isTransientSocketFailure(t) && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                         reconnectAttempts++
-                        val backoffMs = if (reconnectAttempts == 1) 600L else 1500L
+                        val backoffMs = if (reconnectAttempts == 1) 500L else 1200L
                         val retryGen = gen
                         isConnecting = true
+                        updateStage("Retrying voice connection ($reconnectAttempts/$MAX_RECONNECT_ATTEMPTS)...")
                         connectExecutor.execute {
                             try {
                                 Thread.sleep(backoffMs)
@@ -221,6 +256,7 @@ class GeminiLiveTransport(
                         }
                         return
                     }
+                    updateStage("idle")
                     listener.onError(
                         "LIVE_CONNECTION_FAILED",
                         formatConnectionError(t, response)
@@ -229,7 +265,7 @@ class GeminiLiveTransport(
             })
 
             if (gen != connectGeneration.get()) {
-                socket.close(1000, "Cancelled")
+                socket.cancel()
             } else {
                 webSocket = socket
             }
@@ -237,12 +273,15 @@ class GeminiLiveTransport(
     }
 
     private fun isTransientSocketFailure(t: Throwable): Boolean {
+        if (t is UnknownHostException || t is SSLException) return false
+        if (t is SocketTimeoutException || t is ConnectException) return true
         if (t !is IOException) return false
         val msg = t.message?.lowercase().orEmpty()
         return msg.contains("abort") ||
             msg.contains("reset") ||
             msg.contains("broken pipe") ||
-            msg.contains("eof")
+            msg.contains("eof") ||
+            msg.contains("timeout")
     }
 
     private fun formatCloseError(code: Int, reason: String): String {
@@ -267,12 +306,26 @@ class GeminiLiveTransport(
             val httpMsg = response.message.ifBlank { "Rejected" }
             return "Live WebSocket rejected (HTTP $httpCode: $httpMsg)."
         }
-        val raw = t.message.orEmpty()
-        val lower = raw.lowercase()
-        return if (lower.contains("software caused connection abort") || lower.contains("connection reset")) {
-            "Connection dropped (network switch or background restriction). Allow unrestricted battery for MOSHI and tap mic to reconnect."
-        } else {
-            raw.ifBlank { "Live WebSocket connection failed." }
+        return when (t) {
+            is SocketTimeoutException ->
+                "Voice connection to Gemini timed out ($connectionStage). Check Wi-Fi/mobile data (or VPN) and retry."
+            is UnknownHostException ->
+                "Cannot reach Gemini servers (DNS/offline). Check your internet connection."
+            is SSLException ->
+                "Secure TLS connection to Gemini failed. Check your device date/time or network."
+            is ConnectException ->
+                "Unable to connect to Gemini Live. Check your internet or firewall/VPN."
+            else -> {
+                val raw = t.message.orEmpty()
+                val lower = raw.lowercase()
+                when {
+                    lower.contains("software caused connection abort") || lower.contains("connection reset") ->
+                        "Connection dropped (network switch or background restriction). Allow unrestricted battery for MOSHI and tap mic to reconnect."
+                    lower == "timeout" ->
+                        "Voice connection to Gemini timed out ($connectionStage). Check Wi-Fi/mobile data (or VPN) and retry."
+                    else -> raw.ifBlank { "Live WebSocket connection failed." }
+                }
+            }
         }
     }
 
@@ -357,14 +410,24 @@ class GeminiLiveTransport(
 
     fun disconnect() {
         connectGeneration.incrementAndGet()
+        val wasSetup = isSetupComplete
         isConnecting = false
         isConnected = false
         isSetupComplete = false
+        connectionStage = "idle"
         synchronized(preSetupAudioBuffer) {
             preSetupAudioBuffer.clear()
         }
-        webSocket?.close(1000, "User stopped Live session")
+        val ws = webSocket
         webSocket = null
+        if (ws != null) {
+            if (wasSetup) {
+                ws.close(1000, "User stopped Live session")
+            } else {
+                // Abort hung TLS/upgrade sockets immediately so retries aren't blocked.
+                ws.cancel()
+            }
+        }
     }
 
     companion object {
@@ -408,8 +471,8 @@ class GeminiLiveTransport(
                 else -> ""
             }
             val langDirective = when (preferredLanguage.lowercase()) {
-                "english" -> " Always reply in clear, natural English."
-                "hindi" -> " Always reply in natural conversational Hindi."
+                "en", "english" -> " Always reply in clear, natural English."
+                "hi", "hindi" -> " Always reply in natural conversational Hindi."
                 else -> if (isJpGirl || isVtuber) "" else " Reply in natural Hinglish or English matching the user."
             }
             val lengthDirective = when (responseLength.lowercase()) {
@@ -449,9 +512,12 @@ class GeminiLiveTransport(
                 )
             )
             when {
-                isEnglishStyle || config.preferredLanguage.equals("english", ignoreCase = true) ->
+                isEnglishStyle ||
+                    config.preferredLanguage.equals("en", ignoreCase = true) ||
+                    config.preferredLanguage.equals("english", ignoreCase = true) ->
                     speechConfig.put("language_code", "en-US")
-                config.preferredLanguage.equals("hindi", ignoreCase = true) ->
+                config.preferredLanguage.equals("hi", ignoreCase = true) ||
+                    config.preferredLanguage.equals("hindi", ignoreCase = true) ->
                     speechConfig.put("language_code", "hi-IN")
             }
 

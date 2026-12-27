@@ -15,6 +15,7 @@ import com.moshi.app.security.KeystoreCredentialStore
 import java.util.concurrent.atomic.AtomicLong
 
 interface VoiceSessionEvents {
+    fun onStatusMessage(message: String) {}
     fun onSetupComplete() {}
     fun onAmplitude(rmsNormalized: Float)
     fun onTranscript(speaker: String, text: String)
@@ -48,10 +49,12 @@ class MoshiVoiceSessionOrchestrator(
     }
     private val setupTimeoutRunnable = Runnable {
         if (isSessionActive && transport?.isSetupComplete != true) {
+            val stage = transport?.connectionStage?.takeIf { it.isNotBlank() && it != "idle" }
+                ?: "opening voice socket"
             LiveVoiceService.updateStatus("Error", "Gemini Live connection timed out.")
             events.onSessionError(
                 "LIVE_SETUP_TIMEOUT",
-                "Gemini Live handshake timed out. Check your internet and tap mic to retry."
+                "Gemini Live timed out while $stage. Check Wi-Fi/mobile data (or VPN) and tap mic to retry."
             )
             stop()
         }
@@ -71,7 +74,7 @@ class MoshiVoiceSessionOrchestrator(
 
     private fun armSetupTimeout() {
         mainHandler.removeCallbacks(setupTimeoutRunnable)
-        mainHandler.postDelayed(setupTimeoutRunnable, 15_000L)
+        mainHandler.postDelayed(setupTimeoutRunnable, 26_000L)
     }
 
     private fun clearSetupTimeout() {
@@ -110,6 +113,14 @@ class MoshiVoiceSessionOrchestrator(
             credentialStore = credentialStore,
             geminiAccess = geminiAccess,
             listener = object : GeminiLiveListener {
+                override fun onConnectionStage(stage: String) {
+                    if (transport !== liveTransport) return
+                    if (stage != "ready" && stage != "idle") {
+                        LiveVoiceService.updateStatus("Connecting", stage)
+                        events.onStatusMessage(stage)
+                    }
+                }
+
                 override fun onSetupComplete() {
                     if (transport !== liveTransport) return
                     clearSetupTimeout()
