@@ -82,6 +82,7 @@ class ScreenSafetyPolicyTest {
 
         assertFalse(redacted.contains("482910"))
         assertFalse(redacted.contains("4111 2222 3333 4444"))
+        assertFalse(redacted.contains("4444"))
         assertFalse(redacted.contains("1234 5678 9012"))
         assertFalse(redacted.contains("HDFC0001234"))
         assertFalse(redacted.contains("ABCDE1234F"))
@@ -97,6 +98,7 @@ class ScreenSafetyPolicyTest {
         assertTrue(redacted.contains("[bank code hidden]"))
         assertTrue(redacted.contains("[upi hidden]"))
         assertTrue(redacted.contains("[email hidden]"))
+        assertTrue(redacted.contains("[phone hidden]"))
         assertTrue(redacted.contains("[secret hidden]"))
     }
 

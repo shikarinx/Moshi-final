@@ -130,7 +130,7 @@ object ScreenSafetyPolicy {
     )
 
     private val BLOCKED_PACKAGE_TOKEN_REGEX = Regex(
-        "(^|[._-])(bank|banking|netbanking|wallet|upi|passkey|password|vault|authenticator|keepass|keypass|bitwarden|1password|onepassword|lastpass|dashlane|nordpass|protonpass|paytm|phonepe|gpay|bhim|paypal|venmo|cashapp|zerodha|groww|upstox|angelone|coinbase|binance|metamask|trustwallet|sbi|hdfc|icici|axisbank|kotak|idfc|indusind|yesbank|canarabank|pnbindia|bobworld)($|[._-])",
+        "(^|[._-])([a-z0-9]{0,16}bank|banking|netbanking|wallet|upi|passkey|password|vault|authenticator|keepass|keypass|bitwarden|1password|onepassword|lastpass|dashlane|nordpass|protonpass|paytm|phonepe|gpay|bhim|paypal|venmo|cashapp|zerodha|groww|upstox|angelone|coinbase|binance|metamask|trustwallet|sbi|hdfc|icici|axisbank|kotak|idfc|indusind|yesbank|canarabank|pnbindia|bobworld)($|[._-])",
         RegexOption.IGNORE_CASE
     )
 
@@ -176,7 +176,7 @@ object ScreenSafetyPolicy {
         "\\b\\d{9,18}\\b"
     )
     private val PHONE_NUMBER_REGEX = Regex(
-        "(?:\\+?\\d{1,3}[\\s-]?)?(?:\\(?\\d{3,5}\\)?[\\s-]?)\\d{3,5}[\\s-]?\\d{4}\\b"
+        "(?:\\+?\\d{1,3}[\\s-]?)?(?:\\(?\\d{3,5}\\)?[\\s-]?){1,2}\\d{4,5}\\b"
     )
 
     private val NON_ASCII_REGEX = Regex("[^\\x20-\\x7E]")
@@ -261,11 +261,11 @@ object ScreenSafetyPolicy {
         out = SECRET_TOKEN_REGEX.replace(out, "[secret hidden]")
         out = OTP_CONTEXT_REGEX.replace(out) { m -> "${m.groupValues[1]}${m.groupValues[2]}[otp hidden]" }
         out = BARE_OTP_PREFIX_REGEX.replace(out) { m -> "[otp hidden]${m.groupValues[2]}${m.groupValues[3]}" }
-        out = AADHAAR_REGEX.replace(out, "[id hidden]")
         out = CARD_NUMBER_REGEX.replace(out) { m ->
             val digits = m.value.filter { it.isDigit() }
             if (digits.length in 13..19) "[card hidden]" else m.value
         }
+        out = AADHAAR_REGEX.replace(out, "[id hidden]")
         out = IFSC_REGEX.replace(out, "[bank code hidden]")
         out = PAN_REGEX.replace(out, "[id hidden]")
         out = UPI_ID_REGEX.replace(out, "[upi hidden]")
