@@ -387,3 +387,60 @@ test('MOSHI voice session uses non-call audio and notification configuration', (
   assert.ok(!manifest.includes('ConnectionService'));
   assert.ok(!manifest.includes('TelecomManager'));
 });
+
+test('Device Control uses native package launching, honest outcomes, and blocks web-link substitution', () => {
+  const mobileActionsJava = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/java/com/moshi/app/actions/MobileActions.java'),
+    'utf8'
+  );
+  assert.ok(mobileActionsJava.includes('cleanAppName'));
+  assert.ok(mobileActionsJava.includes('resolveCanonicalOutcome'));
+  assert.ok(mobileActionsJava.includes('getLaunchIntentForPackage'));
+  assert.ok(mobileActionsJava.includes('com.whatsapp.w4b'));
+  assert.ok(mobileActionsJava.includes('com.google.android.calendar'));
+  const openAppSection = mobileActionsJava.slice(
+    mobileActionsJava.indexOf('private void openApp('),
+    mobileActionsJava.indexOf('private String whatsappPackage(')
+  );
+  assert.ok(!openAppSection.includes('https://wa.me/'), 'openApp must not fall back to WhatsApp web URL');
+  assert.ok(!openAppSection.includes('https://www.youtube.com'), 'openApp must not substitute YouTube web URL');
+  assert.ok(!openAppSection.includes('https://www.google.com'), 'openApp must not substitute Google web URL');
+
+  const executorKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/actions/DeviceControlExecutor.kt'),
+    'utf8'
+  );
+  assert.ok(executorKt.includes('"pending_native_action"'));
+  assert.ok(executorKt.includes('"PENDING"'));
+  assert.ok(!executorKt.includes('Routed command through Android MobileActions.'));
+
+  const accSvcKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/accessibility/MoshiAccessibilityService.kt'),
+    'utf8'
+  );
+  assert.ok(accSvcKt.includes('"canSeeScreen"'));
+  assert.ok(accSvcKt.includes('"protectedContent"'));
+  assert.ok(accSvcKt.includes('"appName"'));
+  assert.ok(accSvcKt.includes('"buttons"'));
+  assert.ok(accSvcKt.includes('fun getServiceState('));
+
+  const manifest = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.ok(manifest.includes('android.settings.SETTINGS'));
+  assert.ok(!manifest.includes('android.provider.Settings.ACTION_SETTINGS'));
+  assert.ok(manifest.includes('com.google.android.calendar'));
+
+  const liveTransport = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/ai/GeminiLiveTransport.kt'),
+    'utf8'
+  );
+  assert.ok(liveTransport.includes('[ANDROID_RESULT outcome=SUCCESS]'));
+  assert.ok(liveTransport.includes('accessibilityStatus'));
+
+  const appTsx = readFileSync(resolve(ROOT, 'src/App.tsx'), 'utf8');
+  assert.ok(appTsx.includes('[ANDROID_RESULT outcome='));
+  assert.ok(appTsx.includes("outcome === 'PENDING'"));
+  assert.ok(appTsx.includes("parsed.type === 'OPEN_APP'"));
+});

@@ -115,20 +115,29 @@ public final class MobileActions {
                 public Intent app(String label) {
                     PackageManager pm = activity.getPackageManager();
                     Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-                    String wanted = normalize(label);
+                    String wanted = cleanAppName(label);
+                    if (wanted.isEmpty()) return null;
                     Intent partialMatch = null;
                     for (ResolveInfo info : pm.queryIntentActivities(main, 0)) {
-                        if (!info.activityInfo.exported) continue;
+                        if (info.activityInfo == null || !info.activityInfo.exported) continue;
+                        String pkg = info.activityInfo.packageName;
                         String candidate = normalize(info.loadLabel(pm).toString());
-                        if (candidate.equals(wanted)) {
-                            return new Intent(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_LAUNCHER)
-                                .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+                        String normalizedPkg = normalize(pkg);
+                        if (candidate.equals(wanted) || normalizedPkg.equals(wanted)) {
+                            Intent launch = pm.getLaunchIntentForPackage(pkg);
+                            return launch != null
+                                ? launch
+                                : new Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                                    .setClassName(pkg, info.activityInfo.name);
                         }
                         if (partialMatch == null && matchesAppLabelWordBoundary(candidate, wanted)) {
-                            partialMatch = new Intent(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_LAUNCHER)
-                                .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+                            Intent launch = pm.getLaunchIntentForPackage(pkg);
+                            partialMatch = launch != null
+                                ? launch
+                                : new Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                                    .setClassName(pkg, info.activityInfo.name);
                         }
                     }
                     return partialMatch;
@@ -137,6 +146,10 @@ public final class MobileActions {
                 @Override
                 public boolean open(Intent intent) {
                     try {
+                        PackageManager pm = activity.getPackageManager();
+                        if (intent.getComponent() == null && intent.resolveActivity(pm) == null) {
+                            return false;
+                        }
                         activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                         return true;
                     } catch (ActivityNotFoundException | SecurityException e) {
@@ -213,8 +226,49 @@ public final class MobileActions {
         this.confirmationGate = confirmationGate;
     }
 
+    private static final Pattern TRAILING_APP_FILLER = Pattern.compile(
+        "\\s+(?:right now|now|please|pls|plz|for me|quickly|fast|abhi|zara|yaar|bhai|once|app|application)$"
+    );
+
     public static String normalize(String input) {
         return input == null ? "" : input.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    /**
+     * Strips trailing punctuation and conversational fillers ("now", "please", "app", "abhi", etc.)
+     * so voice commands like "WhatsApp now?" or "Google Calendar app please" resolve cleanly.
+     */
+    public static String cleanAppName(String input) {
+        String value = normalize(input).replaceAll("[.?!,;:।]+$", "").trim();
+        for (int i = 0; i < 4; i++) {
+            String stripped = TRAILING_APP_FILLER.matcher(value).replaceFirst("").trim();
+            if (stripped.equals(value)) break;
+            value = stripped;
+        }
+        return value;
+    }
+
+    /**
+     * Maps legacy MobileActions status strings to the canonical outcome enum shared across
+     * Android native code, WebView UI, and Gemini Live feedback.
+     */
+    public static String resolveCanonicalOutcome(String status) {
+        if (status == null) return "FAILED";
+        switch (status) {
+            case "opened":
+            case "draft_opened":
+            case "dialer_opened":
+            case "executed":
+                return "SUCCESS";
+            case "not_installed":
+                return "NOT_INSTALLED";
+            case "permission_required":
+                return "NEEDS_PERMISSION";
+            case "unavailable":
+                return "UNAVAILABLE";
+            default:
+                return "FAILED";
+        }
     }
 
     /**
@@ -314,17 +368,26 @@ public final class MobileActions {
         return intent;
     }
 
-    private JSONObject statusJson(String status, String message) {
+    private JSONObject statusJson(String status, String message, String packageName) {
         JSONObject value = new JSONObject();
         try {
-            value.put("status", status).put("message", message);
+            value.put("status", status)
+                .put("outcome", resolveCanonicalOutcome(status))
+                .put("message", message);
+            if (packageName != null && !packageName.isEmpty()) {
+                value.put("packageName", packageName);
+            }
         } catch (JSONException ignored) {
         }
         return value;
     }
 
     private void finish(String id, String status, String message) {
-        JSONObject value = statusJson(status, message);
+        finish(id, status, message, null);
+    }
+
+    private void finish(String id, String status, String message, String packageName) {
+        JSONObject value = statusJson(status, message, packageName);
         completed.put(id, value);
         while (completed.size() > 64) {
             completed.remove(completed.keySet().iterator().next());
@@ -388,42 +451,131 @@ public final class MobileActions {
         }
     }
 
+    private Intent resolveFirstLaunchIntent(String... packages) {
+        PackageManager pm = activity.getPackageManager();
+        for (String pkg : packages) {
+            if (!launcher.installed(pkg)) continue;
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                return launch;
+            }
+        }
+        return null;
+    }
+
+    private String resolveAppDisplayName(Intent intent, String fallback) {
+        String pkg = intent.getPackage();
+        if ((pkg == null || pkg.isEmpty()) && intent.getComponent() != null) {
+            pkg = intent.getComponent().getPackageName();
+        }
+        if (pkg != null && !pkg.isEmpty()) {
+            try {
+                PackageManager pm = activity.getPackageManager();
+                CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+                if (label != null && label.length() > 0) {
+                    return label.toString();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    private String extractPackageName(Intent intent) {
+        if (intent.getPackage() != null && !intent.getPackage().isEmpty()) {
+            return intent.getPackage();
+        }
+        if (intent.getComponent() != null) {
+            return intent.getComponent().getPackageName();
+        }
+        return null;
+    }
+
     private void openApp(String id, String input) {
-        String app = normalize(input);
+        String app = cleanAppName(input);
+        String displayQuery = (input == null ? "" : input.trim().replaceAll("[.?!,;:।]+$", "").trim());
         if (app.isEmpty() || app.length() > 80) {
             finish(id, "invalid", "Specify which app to open.");
             return;
         }
         Intent intent = null;
         if (Arrays.asList("whatsapp", "wp", "wa").contains(app)) {
-            String pkg = whatsappPackage();
-            if (pkg == null) {
+            intent = resolveFirstLaunchIntent("com.whatsapp", "com.whatsapp.w4b");
+            if (intent == null) {
+                intent = launcher.app("whatsapp");
+            }
+            if (intent == null) {
                 finish(id, "not_installed", "WhatsApp is not installed on this device.");
                 return;
             }
-            intent = activity.getPackageManager().getLaunchIntentForPackage(pkg);
+        } else if (Arrays.asList("whatsapp business", "wa business", "wp business").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.whatsapp.w4b");
             if (intent == null) {
-                intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/")).setPackage(pkg);
+                finish(id, "not_installed", "WhatsApp Business is not installed on this device.");
+                return;
             }
-        } else if (Arrays.asList("youtube", "you tube").contains(app)) {
-            intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
-                .setPackage(
-                    launcher.installed("com.google.android.youtube")
-                        ? "com.google.android.youtube"
-                        : launcher.installed("com.android.chrome") ? "com.android.chrome" : null
-                );
-        } else if (Arrays.asList("chrome", "google chrome", "browser").contains(app)) {
-            intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
-                .setPackage(launcher.installed("com.android.chrome") ? "com.android.chrome" : null);
-        } else if (Arrays.asList("gmail", "mail", "email").contains(app) && launcher.installed("com.google.android.gm")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.google.android.gm");
-        } else if (Arrays.asList("instagram", "insta").contains(app) && launcher.installed("com.instagram.android")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.instagram.android");
-        } else if ("spotify".equals(app) && launcher.installed("com.spotify.music")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.spotify.music");
-        } else if (Arrays.asList("maps", "google maps").contains(app) && launcher.installed("com.google.android.apps.maps")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps");
-        } else if ("settings".equals(app)) {
+        } else if (Arrays.asList("google calendar", "calendar", "gcal", "cal").contains(app)) {
+            intent = resolveFirstLaunchIntent(
+                "com.google.android.calendar",
+                "com.android.calendar",
+                "com.samsung.android.calendar",
+                "com.vivo.calendar",
+                "com.oneplus.calendar",
+                "com.miui.calendar"
+            );
+            if (intent == null) {
+                Intent categoryIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR);
+                if (categoryIntent.resolveActivity(activity.getPackageManager()) != null) {
+                    intent = categoryIntent;
+                } else {
+                    intent = launcher.app("calendar");
+                }
+            }
+            if (intent == null) {
+                finish(id, "not_installed", "No Calendar app is installed on this device.");
+                return;
+            }
+        } else if (Arrays.asList("youtube", "you tube", "yt").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.google.android.youtube");
+            if (intent == null) {
+                intent = launcher.app("youtube");
+            }
+            if (intent == null) {
+                finish(id, "not_installed", "YouTube is not installed on this device.");
+                return;
+            }
+        } else if (Arrays.asList("chrome", "google chrome").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.android.chrome");
+            if (intent == null) {
+                intent = launcher.app("chrome");
+            }
+            if (intent == null) {
+                finish(id, "not_installed", "Google Chrome is not installed on this device.");
+                return;
+            }
+        } else if ("browser".equals(app)) {
+            intent = resolveFirstLaunchIntent("com.android.chrome");
+            if (intent == null) {
+                Intent categoryIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER);
+                if (categoryIntent.resolveActivity(activity.getPackageManager()) != null) {
+                    intent = categoryIntent;
+                }
+            }
+        } else if (Arrays.asList("gmail", "google mail", "mail", "email").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.google.android.gm");
+            if (intent == null && ("mail".equals(app) || "email".equals(app))) {
+                Intent categoryIntent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_EMAIL);
+                if (categoryIntent.resolveActivity(activity.getPackageManager()) != null) {
+                    intent = categoryIntent;
+                }
+            }
+        } else if (Arrays.asList("instagram", "insta", "ig").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.instagram.android");
+        } else if ("spotify".equals(app)) {
+            intent = resolveFirstLaunchIntent("com.spotify.music");
+        } else if (Arrays.asList("maps", "google maps").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.google.android.apps.maps");
+        } else if (Arrays.asList("settings", "setting", "phone settings", "device settings").contains(app)) {
             intent = new Intent(android.provider.Settings.ACTION_SETTINGS);
         } else if ("camera".equals(app)) {
             intent = new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
@@ -431,35 +583,41 @@ public final class MobileActions {
             intent = new Intent(Intent.ACTION_DIAL);
         } else if (Arrays.asList("messages", "sms", "messaging").contains(app)) {
             intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING);
-        } else if ("calculator".equals(app)) {
+        } else if (Arrays.asList("calculator", "calc").contains(app)) {
             intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR);
-        } else if ("calendar".equals(app)) {
-            intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALENDAR);
+        } else if ("google photos".equals(app)) {
+            intent = resolveFirstLaunchIntent("com.google.android.apps.photos");
         } else if (Arrays.asList("gallery", "photos", "albums").contains(app)) {
             intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_GALLERY);
-        } else if (Arrays.asList("play store", "google play", "playstore").contains(app) && launcher.installed("com.android.vending")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.android.vending");
-        } else if ("telegram".equals(app) && launcher.installed("org.telegram.messenger")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("org.telegram.messenger");
-        } else if ("snapchat".equals(app) && launcher.installed("com.snapchat.android")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.snapchat.android");
-        } else if ("facebook".equals(app) && launcher.installed("com.facebook.katana")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.facebook.katana");
-        } else if (Arrays.asList("twitter", "x").contains(app) && launcher.installed("com.twitter.android")) {
-            intent = activity.getPackageManager().getLaunchIntentForPackage("com.twitter.android");
+        } else if (Arrays.asList("play store", "google play", "playstore").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.android.vending");
+        } else if (Arrays.asList("telegram", "tg").contains(app)) {
+            intent = resolveFirstLaunchIntent("org.telegram.messenger");
+        } else if (Arrays.asList("snapchat", "snap").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.snapchat.android");
+        } else if (Arrays.asList("facebook", "fb").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.facebook.katana");
+        } else if (Arrays.asList("twitter", "x").contains(app)) {
+            intent = resolveFirstLaunchIntent("com.twitter.android");
         } else {
-            intent = launcher.app(input);
+            intent = launcher.app(app);
         }
 
         if (intent == null) {
-            finish(id, "not_installed", "No installed app matches '" + input + "'.");
+            intent = launcher.app(app);
+        }
+        if (intent == null) {
+            finish(id, "not_installed", "No installed app matches '" + displayQuery + "'.");
             return;
         }
+        String pkg = extractPackageName(intent);
+        String label = resolveAppDisplayName(intent, displayQuery);
         boolean opened = launcher.open(intent);
         finish(
             id,
             opened ? "opened" : "unavailable",
-            opened ? "Opened " + input + "." : "Android could not open " + input + "."
+            opened ? "Opened " + label + "." : "Android could not open " + label + ".",
+            pkg
         );
     }
 

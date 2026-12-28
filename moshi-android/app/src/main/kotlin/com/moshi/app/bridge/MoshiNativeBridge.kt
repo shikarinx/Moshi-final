@@ -482,7 +482,8 @@ class MoshiNativeBridge(
             preferredLanguage = parsed.optString("preferredLanguage").ifBlank { "hinglish" }.take(24),
             responseLength = parsed.optString("responseLength").ifBlank { "concise" }.take(24),
             speechRate = speechRate,
-            recentHistory = historyBuilder.toString().take(1800)
+            recentHistory = historyBuilder.toString().take(1800),
+            accessibilityStatus = MoshiAccessibilityService.getServiceState(activity)
         )
         activity.runOnUiThread {
             onStartLiveSession(config)
@@ -743,12 +744,20 @@ class MoshiNativeBridge(
     @JavascriptInterface
     fun getScreenContext(): String {
         if (!MoshiAccessibilityService.isRunning()) {
-            val msg = if (MoshiAccessibilityService.isEnabled(activity)) {
+            val paused = MoshiAccessibilityService.isEnabled(activity)
+            val msg = if (paused) {
                 "MOSHI Device Control is ON in Settings, but Android paused it. Toggle it OFF and back ON in Settings -> Accessibility."
             } else {
                 "Enable 'MOSHI Device Control' in Settings -> Accessibility first."
             }
-            return errorJson("PERMISSION_REQUIRED", msg)
+            return JSONObject()
+                .put("ok", false)
+                .put("canSeeScreen", false)
+                .put("protectedContent", false)
+                .put("outcome", if (paused) "UNAVAILABLE" else "NEEDS_PERMISSION")
+                .put("code", if (paused) "SERVICE_DISCONNECTED" else "PERMISSION_REQUIRED")
+                .put("message", msg)
+                .toString()
         }
         return MoshiAccessibilityService.readScreenContext().toString()
     }

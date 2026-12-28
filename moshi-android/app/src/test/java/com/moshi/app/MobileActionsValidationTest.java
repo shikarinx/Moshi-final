@@ -41,4 +41,25 @@ public class MobileActionsValidationTest {
         assertFalse(MobileActions.matchesAppLabelWordBoundary("Facebook", "book"));
         assertFalse(MobileActions.matchesAppLabelWordBoundary("WhatsApp", "ap"));
     }
+
+    @Test
+    public void cleansFillerWordsFromAppNames() {
+        assertEquals("whatsapp", MobileActions.cleanAppName("WhatsApp now?"));
+        assertEquals("google calendar", MobileActions.cleanAppName("Google Calendar please"));
+        assertEquals("whatsapp business", MobileActions.cleanAppName("WhatsApp Business app"));
+        assertEquals("chrome", MobileActions.cleanAppName("Chrome right now"));
+        assertEquals("settings", MobileActions.cleanAppName("Settings abhi"));
+    }
+
+    @Test
+    public void mapsCanonicalOutcomesHonestly() {
+        assertEquals("SUCCESS", MobileActions.resolveCanonicalOutcome("opened"));
+        assertEquals("SUCCESS", MobileActions.resolveCanonicalOutcome("draft_opened"));
+        assertEquals("SUCCESS", MobileActions.resolveCanonicalOutcome("dialer_opened"));
+        assertEquals("NOT_INSTALLED", MobileActions.resolveCanonicalOutcome("not_installed"));
+        assertEquals("NEEDS_PERMISSION", MobileActions.resolveCanonicalOutcome("permission_required"));
+        assertEquals("UNAVAILABLE", MobileActions.resolveCanonicalOutcome("unavailable"));
+        assertEquals("FAILED", MobileActions.resolveCanonicalOutcome("cancelled"));
+        assertEquals("FAILED", MobileActions.resolveCanonicalOutcome("invalid"));
+    }
 }

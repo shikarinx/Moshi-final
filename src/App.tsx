@@ -657,20 +657,47 @@ export function App() {
     });
     const unsubAction = subscribeNativeEvent<{
       id?: string;
-      result?: { status?: string; message?: string };
+      result?: {
+        status?: string;
+        outcome?: string;
+        packageName?: string;
+        message?: string;
+      };
     }>('onMobileActionResult', (payload) => {
+      const status = payload.result?.status;
       const msg = payload.result?.message;
+      const pkg = payload.result?.packageName;
+      const outcome =
+        payload.result?.outcome ||
+        (status === 'opened' || status === 'draft_opened' || status === 'dialer_opened' || status === 'executed'
+          ? 'SUCCESS'
+          : status === 'not_installed'
+            ? 'NOT_INSTALLED'
+            : status === 'permission_required'
+              ? 'NEEDS_PERMISSION'
+              : status === 'unavailable'
+                ? 'UNAVAILABLE'
+                : 'FAILED');
       if (msg) {
         appendMessage({
           text: msg,
           isUser: false,
           toolSummary: {
             toolName: 'mobile_action',
-            status: payload.result?.status === 'cancelled' ? 'denied' : 'executed',
+            status:
+              outcome === 'SUCCESS'
+                ? 'executed'
+                : status === 'cancelled'
+                  ? 'denied'
+                  : 'failed',
             executionMode: 'direct',
             message: msg,
           },
         });
+        if (nativeVoiceSetupCompleteRef.current) {
+          const pkgTag = pkg ? ` package=${pkg}` : '';
+          sendNativeVoiceText(`[ANDROID_RESULT outcome=${outcome}${pkgTag}] ${msg}`);
+        }
       }
     });
     const unsubAgent = subscribeNativeEvent<AutonomousAgentState>(
@@ -814,14 +841,40 @@ export function App() {
           const ack = executeParsedNativeCommand(actionId, rawText);
           const nativeResult = (ack.result ?? {}) as {
             status?: string;
+            outcome?: string;
             message?: string;
             requiresConfirmation?: boolean;
           };
           const status = nativeResult.status;
+          const outcome =
+            nativeResult.outcome ||
+            (status === 'pending_native_action' || status === 'delegated_to_mobile_actions'
+              ? 'PENDING'
+              : status === 'executed' || status === 'settings_opened' || status === 'opened'
+                ? 'SUCCESS'
+                : status === 'requires_confirmation' || nativeResult.requiresConfirmation
+                  ? 'NEEDS_CONFIRMATION'
+                  : status === 'permission_required'
+                    ? 'NEEDS_PERMISSION'
+                    : status === 'not_installed'
+                      ? 'NOT_INSTALLED'
+                      : status === 'unavailable'
+                        ? 'UNAVAILABLE'
+                        : ack.ok
+                          ? 'FAILED'
+                          : 'FAILED');
+
+          // Delegated native actions (open_app, call, sms, whatsapp_message, search) report
+          // their real result asynchronously via onMobileActionResult. Never emit an executed
+          // card or tell Gemini Live it succeeded before Android confirms it.
+          if (outcome === 'PENDING') {
+            return true;
+          }
+
           const reply =
             nativeResult.message ||
             ack.message ||
-            (ack.ok ? 'Command sent to Android.' : 'Android could not run this command.');
+            (ack.ok ? 'Android action completed.' : 'Android could not run this command.');
 
           appendMessage({
             text: reply,
@@ -829,11 +882,11 @@ export function App() {
             toolSummary: {
               toolName: (nativeMatch.type || 'device_action').toLowerCase(),
               status:
-                status === 'permission_required' || status === 'unavailable' || !ack.ok
-                  ? 'failed'
-                  : nativeResult.requiresConfirmation
+                outcome === 'SUCCESS'
+                  ? 'executed'
+                  : outcome === 'NEEDS_CONFIRMATION' || nativeResult.requiresConfirmation
                     ? 'requires_confirmation'
-                    : 'executed',
+                    : 'failed',
               executionMode: 'direct',
               message: reply,
             },
@@ -843,10 +896,11 @@ export function App() {
             setActiveSection('SETTINGS');
           }
           if (sendFeedbackToLive) {
+            const feedback = `[ANDROID_RESULT outcome=${outcome}] ${reply}`.slice(0, 1800);
             if (nativeVoiceSetupCompleteRef.current) {
-              sendNativeVoiceText(reply);
+              sendNativeVoiceText(feedback);
             } else if (liveClientRef.current?.isSetupComplete) {
-              liveClientRef.current.sendText(reply);
+              liveClientRef.current.sendText(feedback);
             }
           }
           return true;
@@ -855,6 +909,29 @@ export function App() {
 
       const parsed = parseCommand(rawText);
       if (!parsed) return false;
+
+      if (
+        isAndroidNativeHost() &&
+        parsed.type === 'OPEN_APP' &&
+        !/\b(?:web|website|browser|site)\b/i.test(rawText)
+      ) {
+        const requestedApp = parsed.params.app_name || 'that app';
+        const honestMsg = `Could not launch '${requestedApp}' as an installed Android app. Say "open ${requestedApp}" directly, or ask for the web version if you want a browser link.`;
+        appendMessage({
+          text: honestMsg,
+          isUser: false,
+          toolSummary: {
+            toolName: 'open_app',
+            status: 'failed',
+            executionMode: 'direct',
+            message: honestMsg,
+          },
+        });
+        if (sendFeedbackToLive && nativeVoiceSetupCompleteRef.current) {
+          sendNativeVoiceText(`[ANDROID_RESULT outcome=FAILED] ${honestMsg}`);
+        }
+        return true;
+      }
 
       if (SENSITIVE_LOCAL_COMMANDS.has(parsed.type)) {
         const preview = executeAppCommand(

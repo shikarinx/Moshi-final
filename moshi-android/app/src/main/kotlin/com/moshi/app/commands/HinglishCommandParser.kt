@@ -21,6 +21,26 @@ class HinglishCommandParser : CommandParserContract {
     override fun parse(text: String): ParsedAppCommand? {
         val rawTrimmed = text.trim()
         if (rawTrimmed.isEmpty() || rawTrimmed.length > MAX_COMMAND_CHARS) return null
+        val direct = parseSingle(rawTrimmed)
+        if (direct != null) return direct
+
+        // For multi-sentence spoken utterances (e.g. "I turned on Device Control. Open WhatsApp."),
+        // inspect ONLY the trailing sentence and ONLY for safe non-sensitive device commands
+        // so casual mentions like "I'll call mom later" never auto-trigger sensitive actions.
+        val sentences = rawTrimmed
+            .split(Regex("[.?!।]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (sentences.size >= 2) {
+            val tail = parseSingle(sentences.last())
+            if (tail != null && !tail.requiresConfirmation && tail.type in MULTI_SENTENCE_SAFE_TYPES) {
+                return tail
+            }
+        }
+        return null
+    }
+
+    private fun parseSingle(rawTrimmed: String): ParsedAppCommand? {
         val cleaned = normalizeUtterance(rawTrimmed)
         if (cleaned.isEmpty()) return null
         val lower = cleaned.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
@@ -237,12 +257,25 @@ class HinglishCommandParser : CommandParserContract {
             lower.contains("read my screen") ||
             lower.contains("read the screen") ||
             lower.contains("check my screen") ||
+            lower.contains("see my screen") ||
+            lower.contains("describe my screen") ||
             lower.contains("what is on screen") ||
             lower.contains("what is on my screen") ||
             lower.contains("what's on screen") ||
             lower.contains("what's on my screen") ||
+            lower.contains("which app is open") ||
+            lower.contains("what app is open") ||
+            lower.contains("what app am i in") ||
+            lower.contains("which app am i in") ||
+            lower.contains("current app") ||
+            lower.contains("active app") ||
+            lower.contains("what buttons") ||
             lower.contains("screen padho") ||
-            lower.contains("screen dekho")
+            lower.contains("screen dekho") ||
+            lower.contains("screen pe kya hai") ||
+            lower.contains("screen par kya hai") ||
+            lower.contains("kaunsa app khula") ||
+            lower.contains("konsa app open")
         ) {
             return ParsedAppCommand("READ_SCREEN")
         }
@@ -303,10 +336,7 @@ class HinglishCommandParser : CommandParserContract {
         for (pattern in OPEN_APP_PATTERNS) {
             val match = pattern.find(lower)
             if (match != null) {
-                val appName = sanitizeParam(
-                    match.groupValues[1].replace(Regex("^(?:the|my)\\s+"), ""),
-                    80
-                )
+                val appName = cleanAppTarget(match.groupValues[1])
                 if (appName.isNotEmpty()) {
                     return ParsedAppCommand(
                         type = "OPEN_APP",
@@ -324,13 +354,26 @@ class HinglishCommandParser : CommandParserContract {
         var result = input
             .replace(Regex("\\s+"), " ")
             .trim()
-            .trimEnd('.', '!', '?', ',', ';', ':')
+            .trimEnd('.', '!', '?', ',', ';', ':', '।')
             .trim()
         result = result
             .replace(Regex("^(?:hey\\s+)?moshi[,\\s]+", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("^(?:please|can you|could you|just)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:please|can you|could you|would you|just|ok(?:ay)?|so)\\s+", RegexOption.IGNORE_CASE), "")
             .trim()
         return result
+    }
+
+    private fun cleanAppTarget(raw: String): String {
+        var cleaned = sanitizeParam(raw, 80)
+            .replace(Regex("^(?:the|my|app)\\s+", RegexOption.IGNORE_CASE), "")
+        var prev: String
+        do {
+            prev = cleaned
+            cleaned = cleaned
+                .replace(TRAILING_APP_FILLER_PATTERN, "")
+                .trim()
+        } while (cleaned != prev && cleaned.isNotEmpty())
+        return cleaned
     }
 
     /**
@@ -395,6 +438,23 @@ class HinglishCommandParser : CommandParserContract {
     companion object {
         private const val MAX_COMMAND_CHARS = 500
         private val JAAN_WORD_PATTERN = Regex("\\bjaan\\b")
+        private val TRAILING_APP_FILLER_PATTERN = Regex(
+            "\\s+(?:right now|now|please|pls|plz|for me|quickly|fast|abhi|zara|yaar|bhai|once|app|application)$",
+            RegexOption.IGNORE_CASE
+        )
+        private val MULTI_SENTENCE_SAFE_TYPES = setOf(
+            "OPEN_APP",
+            "READ_SCREEN",
+            "SCROLL_DOWN",
+            "SCROLL_UP",
+            "SCROLL_LEFT",
+            "SCROLL_RIGHT",
+            "GO_HOME",
+            "GO_BACK",
+            "RECENTS",
+            "NOTIFICATIONS",
+            "QUICK_SETTINGS"
+        )
 
         private val YOUTUBE_SEARCH_PATTERNS = listOf(
             Regex("^search youtube (?:for )?(.+)$"),

@@ -94,39 +94,118 @@ class MoshiAccessibilityService : AccessibilityService(), AccessibilityHelperSlo
         }
     }
 
+    private fun resolveAppLabel(pkg: String): String {
+        if (pkg.isBlank()) return ""
+        return try {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(info)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private fun findBestInspectableRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null) {
+            val activePkg = active.packageName?.toString()?.trim().orEmpty()
+            if (!ScreenSafetyPolicy.isSelfPackage(activePkg, packageName)) {
+                return active
+            }
+            recycleNodeSafely(active)
+        }
+        return try {
+            val allWindows = windows ?: return null
+            var fallback: AccessibilityNodeInfo? = null
+            for (win in allWindows) {
+                val root = win.root ?: continue
+                val winPkg = root.packageName?.toString()?.trim().orEmpty()
+                if (ScreenSafetyPolicy.isSelfPackage(winPkg, packageName)) {
+                    recycleNodeSafely(root)
+                    continue
+                }
+                if (win.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    recycleNodeSafely(fallback)
+                    return root
+                }
+                if (fallback == null) {
+                    fallback = root
+                } else {
+                    recycleNodeSafely(root)
+                }
+            }
+            fallback
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Collects a bounded, privacy-redacted snapshot of visible UI elements on demand.
      * Password fields are masked as "[password hidden]" and sensitive data (OTPs, cards,
      * account/ID numbers, UPI IDs, emails, phones, secrets) is redacted before leaving native code.
      */
     fun captureScreenContext(maxItems: Int = MAX_SCREEN_ITEMS): JSONObject {
-        val root = rootInActiveWindow ?: return JSONObject()
-            .put("ok", false)
-            .put("packageName", activePackage)
-            .put("summary", "No active app window available to inspect.")
-            .put("elements", JSONArray())
+        val root = findBestInspectableRoot()
+        if (root == null) {
+            val fallbackPkg = activePackage
+            val fallbackName = resolveAppLabel(fallbackPkg)
+            val isSelf = ScreenSafetyPolicy.isSelfPackage(fallbackPkg, packageName)
+            return JSONObject()
+                .put("ok", false)
+                .put("canSeeScreen", false)
+                .put("protectedContent", false)
+                .put("blocked", isSelf)
+                .put("packageName", fallbackPkg)
+                .put("appName", fallbackName)
+                .put("buttons", JSONArray())
+                .put("visibleText", JSONArray())
+                .put(
+                    "summary",
+                    if (isSelf) {
+                        "MOSHI is currently in front and does not inspect its own UI or approval buttons."
+                    } else {
+                        "No active app window available to inspect right now."
+                    }
+                )
+                .put("elements", JSONArray())
+        }
 
-        val appLabel = currentWindowPackage(root)
-        if (ScreenSafetyPolicy.isSelfPackage(appLabel, packageName)) {
+        val appPkg = currentWindowPackage(root)
+        val appName = resolveAppLabel(appPkg)
+        if (ScreenSafetyPolicy.isSelfPackage(appPkg, packageName)) {
             recycleNodeSafely(root)
             return JSONObject()
                 .put("ok", false)
+                .put("canSeeScreen", false)
+                .put("protectedContent", true)
                 .put("blocked", true)
-                .put("packageName", appLabel)
+                .put("packageName", appPkg)
+                .put("appName", appName)
+                .put("buttons", JSONArray())
+                .put("visibleText", JSONArray())
                 .put("summary", "MOSHI does not inspect its own app or approval buttons.")
                 .put("elements", JSONArray())
         }
-        if (ScreenSafetyPolicy.isBlockedPackage(appLabel)) {
+        if (ScreenSafetyPolicy.isBlockedPackage(appPkg)) {
             recycleNodeSafely(root)
             return JSONObject()
                 .put("ok", false)
+                .put("canSeeScreen", false)
+                .put("protectedContent", true)
                 .put("blocked", true)
-                .put("packageName", appLabel)
+                .put("packageName", appPkg)
+                .put("appName", appName)
+                .put("buttons", JSONArray())
+                .put("visibleText", JSONArray())
                 .put("summary", "Screen reading is blocked for banking, payment, and password-manager apps.")
                 .put("elements", JSONArray())
         }
 
         val elements = JSONArray()
+        val buttons = JSONArray()
+        val visibleText = JSONArray()
+        val seenButtons = LinkedHashSet<String>()
+        val seenText = LinkedHashSet<String>()
         val summaryParts = mutableListOf<String>()
         var editableCount = 0
         var clickableCount = 0
@@ -166,6 +245,15 @@ class MoshiAccessibilityService : AccessibilityService(), AccessibilityHelperSlo
                         if (isEditable) editableCount++
                         if (isClickable) clickableCount++
 
+                        if (!isPass && safeLabel.isNotEmpty()) {
+                            if (isClickable && seenButtons.size < 20 && seenButtons.add(safeLabel)) {
+                                buttons.put(safeLabel)
+                            }
+                            if (seenText.size < 25 && seenText.add(safeLabel)) {
+                                visibleText.put(safeLabel)
+                            }
+                        }
+
                         val obj = JSONObject()
                             .put("label", safeLabel.ifEmpty { "[icon]" })
                             .put("clickable", isClickable)
@@ -193,15 +281,36 @@ class MoshiAccessibilityService : AccessibilityService(), AccessibilityHelperSlo
             }
         }
 
-        val summary = if (summaryParts.isEmpty()) {
-            "App '$appLabel' is open ($clickableCount clickable, $editableCount text fields)."
-        } else {
-            "On $appLabel: ${summaryParts.joinToString(" · ")}"
+        val displayName = appName.ifEmpty { appPkg.ifEmpty { "Unknown app" } }
+        val hasReadableContent = summaryParts.isNotEmpty() || clickableCount > 0 || editableCount > 0
+        val protectedContent = !hasReadableContent
+
+        val summary = when {
+            summaryParts.isNotEmpty() -> {
+                val pkgNote = if (appPkg.isNotEmpty() && !displayName.equals(appPkg, ignoreCase = true)) {
+                    "$displayName ($appPkg)"
+                } else {
+                    displayName
+                }
+                "Currently open: $pkgNote. Visible: ${summaryParts.joinToString(" · ")}"
+            }
+            hasReadableContent -> {
+                "$displayName is open ($clickableCount clickable, $editableCount text fields), with no readable text labels."
+            }
+            else -> {
+                "$displayName is open, but its screen content is protected or unreadable via Accessibility."
+            }
         }
 
         return JSONObject()
-            .put("ok", true)
-            .put("packageName", appLabel)
+            .put("ok", hasReadableContent)
+            .put("canSeeScreen", hasReadableContent)
+            .put("protectedContent", protectedContent)
+            .put("blocked", false)
+            .put("packageName", appPkg)
+            .put("appName", displayName)
+            .put("buttons", buttons)
+            .put("visibleText", visibleText)
             .put("clickableCount", clickableCount)
             .put("editableCount", editableCount)
             .put("injectionDetected", injectionDetected)
@@ -801,11 +910,24 @@ class MoshiAccessibilityService : AccessibilityService(), AccessibilityHelperSlo
         }
 
         @JvmStatic
+        fun getServiceState(context: Context): String = when {
+            instance != null -> "connected"
+            isEnabled(context) -> "enabled_disconnected"
+            else -> "disabled"
+        }
+
+        @JvmStatic
         fun readScreenContext(): JSONObject {
             val svc = instance ?: return JSONObject()
                 .put("ok", false)
+                .put("canSeeScreen", false)
+                .put("protectedContent", false)
+                .put("blocked", false)
                 .put("packageName", activePackage)
-                .put("summary", "MOSHI Device Control is not enabled in Accessibility Settings.")
+                .put("appName", "")
+                .put("buttons", JSONArray())
+                .put("visibleText", JSONArray())
+                .put("summary", "MOSHI Device Control is not connected in Accessibility Settings.")
                 .put("elements", JSONArray())
             return svc.captureScreenContext()
         }

@@ -344,13 +344,13 @@ test('Live HTTP endpoints & /ws/live regression pass on port 3000', async () => 
     toolsCount: number;
   };
   assert.equal(health.ok, true);
-  assert.equal(health.toolsCount, 13);
+  assert.equal(health.toolsCount, 16);
 
   // 2. Tools list endpoint
   const toolsRes = await fetch(`${baseUrl}/api/tools`);
   assert.equal(toolsRes.status, 200);
   const toolsJson = (await toolsRes.json()) as { tools: { name: string }[] };
-  assert.equal(toolsJson.tools.length, 13);
+  assert.equal(toolsJson.tools.length, 16);
 
   // 3. Invalid JSON & validation errors on /api/chat
   const badJsonRes = await fetch(`${baseUrl}/api/chat`, {

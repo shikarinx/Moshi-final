@@ -96,4 +96,27 @@ class HinglishCommandParserTest {
 
         assertNull(parser.parse("tell me a joke about cats"))
     }
+
+    @Test
+    fun parsesConversationalAppLaunchesAndScreenAwarenessWithoutUnsafeCallFallback() {
+        val openWaNow = parser.parse("Can you open WhatsApp now?")
+        assertNotNull(openWaNow)
+        assertEquals("OPEN_APP", openWaNow!!.type)
+        assertEquals("whatsapp", openWaNow.params["app_name"])
+
+        val multiSentenceWa = parser.parse("Okay, so I activated device control. Open WhatsApp.")
+        assertNotNull(multiSentenceWa)
+        assertEquals("OPEN_APP", multiSentenceWa!!.type)
+        assertEquals("whatsapp", multiSentenceWa.params["app_name"])
+
+        val openCal = parser.parse("Open Google Calendar please")
+        assertNotNull(openCal)
+        assertEquals("OPEN_APP", openCal!!.type)
+        assertEquals("google calendar", openCal.params["app_name"])
+
+        assertEquals("READ_SCREEN", parser.parse("which app is open?")?.type)
+        assertEquals("READ_SCREEN", parser.parse("what buttons are on screen")?.type)
+        assertNull(parser.parse("I'll call mom later"))
+        assertNull(parser.parse("I had a long day. I'll call mom later."))
+    }
 }

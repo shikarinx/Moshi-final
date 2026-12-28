@@ -34,14 +34,20 @@ class DeviceControlExecutor(
     fun executeCommand(actionId: String, parsed: ParsedAppCommand): JSONObject {
         val mobilePayload = parser.toMobileActionJson(parsed, primeContactsProvider())
         if (mobilePayload != null) {
+            val actionName = mobilePayload.optString("action")
+            val pendingMsg = when (actionName) {
+                "open_app" -> "Opening ${mobilePayload.optString("app").ifBlank { "app" }}..."
+                else -> "Checking Android action..."
+            }
             activity.runOnUiThread {
                 mobileActions.execute(actionId, "mobile_action", mobilePayload.toString())
             }
             return JSONObject()
-                .put("status", "delegated_to_mobile_actions")
-                .put("requiresConfirmation", parsed.requiresConfirmation || MobileActions.requiresConfirmation(mobilePayload.optString("action")))
+                .put("status", "pending_native_action")
+                .put("outcome", "PENDING")
+                .put("requiresConfirmation", parsed.requiresConfirmation || MobileActions.requiresConfirmation(actionName))
                 .put("commandType", parsed.type)
-                .put("message", "Routed command through Android MobileActions.")
+                .put("message", pendingMsg)
         }
 
         return when (parsed.type) {
@@ -79,10 +85,12 @@ class DeviceControlExecutor(
             )
             "PRIME_CALL", "PRIME_MSG" -> JSONObject()
                 .put("status", "not_found")
+                .put("outcome", "FAILED")
                 .put("commandType", parsed.type)
                 .put("message", "No Prime Contact saved at that slot yet.")
             else -> JSONObject()
                 .put("status", "unsupported")
+                .put("outcome", "FAILED")
                 .put("commandType", parsed.type)
                 .put("message", "Command '${parsed.type}' is not supported on this device.")
         }
@@ -98,16 +106,18 @@ class DeviceControlExecutor(
 
     private fun readCurrentScreen(): JSONObject {
         if (!MoshiAccessibilityService.isRunning()) {
-            return status(
-                "permission_required",
-                "READ_SCREEN",
-                accessibilityUnavailableMessage("read the screen")
-            )
+            val paused = MoshiAccessibilityService.isEnabled(activity)
+            return JSONObject()
+                .put("status", "permission_required")
+                .put("outcome", if (paused) "UNAVAILABLE" else "NEEDS_PERMISSION")
+                .put("commandType", "READ_SCREEN")
+                .put("message", accessibilityUnavailableMessage("read the screen"))
         }
         val snapshot = MoshiAccessibilityService.readScreenContext()
         val ok = snapshot.optBoolean("ok", false)
         return JSONObject()
             .put("status", if (ok) "executed" else "unavailable")
+            .put("outcome", if (ok) "SUCCESS" else "UNAVAILABLE")
             .put("commandType", "READ_SCREEN")
             .put("message", snapshot.optString("summary", "Could not inspect active screen."))
             .put("screen", snapshot)
@@ -184,6 +194,7 @@ class DeviceControlExecutor(
             }
             return JSONObject()
                 .put("status", "requires_confirmation")
+                .put("outcome", "NEEDS_CONFIRMATION")
                 .put("requiresConfirmation", true)
                 .put("commandType", "TAP_TEXT")
                 .put("message", result.message)
@@ -259,9 +270,20 @@ class DeviceControlExecutor(
         }
     }
 
-    private fun status(status: String, commandType: String, message: String): JSONObject =
-        JSONObject()
+    private fun status(status: String, commandType: String, message: String): JSONObject {
+        val outcome = when (status) {
+            "executed", "settings_opened", "opened", "draft_opened", "dialer_opened" -> "SUCCESS"
+            "permission_required" ->
+                if (MoshiAccessibilityService.isEnabled(activity)) "UNAVAILABLE" else "NEEDS_PERMISSION"
+            "unavailable" -> "UNAVAILABLE"
+            "not_installed" -> "NOT_INSTALLED"
+            "requires_confirmation" -> "NEEDS_CONFIRMATION"
+            else -> "FAILED"
+        }
+        return JSONObject()
             .put("status", status)
+            .put("outcome", outcome)
             .put("commandType", commandType)
             .put("message", message)
+    }
 }
