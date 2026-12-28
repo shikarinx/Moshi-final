@@ -190,6 +190,28 @@ object ScreenSafetyPolicy {
     fun normalizeLabel(raw: String): String =
         raw.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
 
+    private val STOP_COMMANDS: Set<String> = setOf(
+        "stop",
+        "stop it",
+        "stop now",
+        "stop moshi",
+        "moshi stop",
+        "stop task",
+        "cancel task",
+        "ruko",
+        "ruk jao",
+        "band karo",
+        "bas karo"
+    )
+
+    /**
+     * Detects explicit stop commands so MOSHI halts active voice/agent tasks immediately.
+     */
+    fun isStopCommand(utterance: String): Boolean {
+        val cleaned = normalizeLabel(utterance).trimEnd('.', '!', '?', ',', ';', ':', '।')
+        return STOP_COMMANDS.contains(cleaned)
+    }
+
     /**
      * Item 2: Require explicit native approval for EVERY tap except the narrow, explicit
      * English ASCII navigation allowlist. Blank, icon-only, Hindi/Devanagari, and all

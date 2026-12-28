@@ -35,6 +35,7 @@ import com.moshi.app.legacy.VoiceLifecycleCoordinator
 import com.moshi.app.legacy.VoiceLifecycleListener
 import com.moshi.app.memory.MoshiMemoryDatabase
 import com.moshi.app.security.KeystoreCredentialStore
+import com.moshi.app.security.ScreenSafetyPolicy
 import com.moshi.app.voice.LiveVoiceService
 import com.moshi.app.voice.MoshiVoiceSessionOrchestrator
 import com.moshi.app.voice.VoiceSessionEvents
@@ -200,7 +201,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                private val pendingUserTranscript = StringBuilder()
+
                 override fun onTranscript(speaker: String, text: String) {
+                    if (speaker == "user") {
+                        pendingUserTranscript.append(text)
+                        if (ScreenSafetyPolicy.isStopCommand(pendingUserTranscript.toString())) {
+                            pendingUserTranscript.clear()
+                            if (::screenAgent.isInitialized && screenAgent.isRunning()) {
+                                screenAgent.stop()
+                            }
+                            if (::voiceOrchestrator.isInitialized) {
+                                voiceOrchestrator.interrupt()
+                            }
+                            LiveVoiceService.updateStatus("Listening", "Stopped.")
+                        }
+                    }
                     if (::bridge.isInitialized) {
                         bridge.emitEvent(
                             "onVoiceTranscript",
@@ -210,6 +226,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 override fun onTurnComplete() {
+                    pendingUserTranscript.clear()
                     if (::bridge.isInitialized) {
                         bridge.emitEvent("onVoiceTurnComplete", JSONObject().put("ok", true))
                     }

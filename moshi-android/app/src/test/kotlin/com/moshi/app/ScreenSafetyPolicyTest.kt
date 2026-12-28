@@ -226,4 +226,17 @@ class ScreenSafetyPolicyTest {
         assertEquals(ScreenSafetyPolicy.MatchKind.WORD_BOUNDARY, ScreenSafetyPolicy.classifyLabelMatch("Tap OK now", "OK"))
         assertEquals(ScreenSafetyPolicy.MatchKind.WORD_BOUNDARY, ScreenSafetyPolicy.classifyLabelMatch("OK!", "OK"))
     }
+
+    @Test
+    fun isStopCommand_matchesEnglishAndHinglishStopPhrasesOnly() {
+        assertTrue(ScreenSafetyPolicy.isStopCommand("stop"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("Stop!"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("MOSHI stop"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("stop task"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("ruko"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("ruk jao"))
+        assertTrue(ScreenSafetyPolicy.isStopCommand("band karo"))
+        assertFalse(ScreenSafetyPolicy.isStopCommand("I will stop by the store later"))
+        assertFalse(ScreenSafetyPolicy.isStopCommand("don't stop the music"))
+    }
 }
