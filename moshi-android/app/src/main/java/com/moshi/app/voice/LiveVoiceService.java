@@ -268,7 +268,7 @@ public final class LiveVoiceService extends Service {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        PendingIntent stopCall = PendingIntent.getService(
+        PendingIntent stopSession = PendingIntent.getService(
             this,
             1,
             new Intent(this, LiveVoiceService.class).setAction(STOP),
@@ -281,8 +281,8 @@ public final class LiveVoiceService extends Service {
             .setContentText(isAgentOnly ? "Tap Stop anytime to halt screen actions." : "Voice session active. Tap Stop to end.")
             .setContentIntent(openApp)
             .setOngoing(true)
-            .setCategory(Notification.CATEGORY_CALL)
-            .addAction(new Notification.Action.Builder(null, "Stop", stopCall).build());
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(new Notification.Action.Builder(null, "Stop", stopSession).build());
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);

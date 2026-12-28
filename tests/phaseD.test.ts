@@ -340,3 +340,50 @@ test('Three.js runtime renderer registry enables live .glb, .vrm, and .pmx model
   assert.equal(resolved.fallbackActive, false);
   assert.equal(resolved.adapterId, 'three_pmx_mmd_loader');
 });
+
+test('MOSHI voice session uses non-call audio and notification configuration', () => {
+  const liveServiceJava = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/java/com/moshi/app/voice/LiveVoiceService.java'),
+    'utf8'
+  );
+  assert.ok(
+    liveServiceJava.includes('Notification.CATEGORY_SERVICE'),
+    'LiveVoiceService must use CATEGORY_SERVICE instead of CATEGORY_CALL'
+  );
+  assert.ok(
+    !liveServiceJava.includes('CATEGORY_CALL'),
+    'LiveVoiceService must never classify the voice assistant notification as a call'
+  );
+
+  const audioEngineKt = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/kotlin/com/moshi/app/audio/NativeAudioEngine.kt'),
+    'utf8'
+  );
+  assert.ok(
+    audioEngineKt.includes('MediaRecorder.AudioSource.VOICE_RECOGNITION'),
+    'NativeAudioEngine must capture with non-call VOICE_RECOGNITION'
+  );
+  assert.ok(
+    !audioEngineKt.includes('MediaRecorder.AudioSource.VOICE_COMMUNICATION'),
+    'NativeAudioEngine must not capture with VoIP VOICE_COMMUNICATION'
+  );
+  assert.ok(audioEngineKt.includes('AudioAttributes.USAGE_ASSISTANT'));
+  assert.ok(audioEngineKt.includes('AudioAttributes.CONTENT_TYPE_SPEECH'));
+  assert.ok(audioEngineKt.includes('AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK'));
+  assert.ok(audioEngineKt.includes('abandonAudioFocusRequest'));
+  assert.ok(!audioEngineKt.includes('.mode ='));
+  assert.ok(!audioEngineKt.includes('startBluetoothSco'));
+  assert.ok(!audioEngineKt.includes('setCommunicationDevice'));
+  assert.ok(!audioEngineKt.includes('isSpeakerphoneOn'));
+
+  const manifest = readFileSync(
+    resolve(ROOT, 'moshi-android/app/src/main/AndroidManifest.xml'),
+    'utf8'
+  );
+  assert.ok(manifest.includes('android:foregroundServiceType="microphone|mediaPlayback"'));
+  assert.ok(!manifest.includes('phoneCall'));
+  assert.ok(!manifest.includes('FOREGROUND_SERVICE_PHONE_CALL'));
+  assert.ok(!manifest.includes('MANAGE_OWN_CALLS'));
+  assert.ok(!manifest.includes('ConnectionService'));
+  assert.ok(!manifest.includes('TelecomManager'));
+});
