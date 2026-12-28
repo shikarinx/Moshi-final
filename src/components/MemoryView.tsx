@@ -3,6 +3,7 @@ import {
   Check,
   Clock,
   Database,
+  Download,
   Edit3,
   Plus,
   Search,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { MOSHI_CREATOR_PROFILE } from '../memory/hiddenCapabilitiesMemory';
+import { exportMemoriesJson, isSensitiveMemoryContent } from '../utils/memoryStore';
 import { MOSHI_GLASS_PANEL } from '../theme/moshiTheme';
 import type {
   ChatMessage,
@@ -45,6 +47,11 @@ const CATEGORY_LABELS: Record<MemoryCategory, string> = {
   fact: 'Fact',
   contact_note: 'Contact',
   routine: 'Routine',
+  goal: 'Goal',
+  decision: 'Decision',
+  episodic: 'Episodic',
+  procedural: 'Procedural',
+  working: 'Working',
 };
 
 const CATEGORY_ACCENT_DOT: Record<MemoryCategory, string> = {
@@ -52,7 +59,24 @@ const CATEGORY_ACCENT_DOT: Record<MemoryCategory, string> = {
   fact: 'bg-sky-400',
   contact_note: 'bg-amber-400',
   routine: 'bg-emerald-400',
+  goal: 'bg-violet-400',
+  decision: 'bg-rose-400',
+  episodic: 'bg-cyan-400',
+  procedural: 'bg-lime-400',
+  working: 'bg-zinc-400',
 };
+
+const ALL_MEMORY_CATEGORIES: readonly MemoryCategory[] = [
+  'preference',
+  'fact',
+  'contact_note',
+  'routine',
+  'goal',
+  'decision',
+  'episodic',
+  'procedural',
+  'working',
+];
 
 export const MemoryView: React.FC<MemoryViewProps> = ({
   messages,
@@ -76,6 +100,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
   const [editValue, setEditValue] = useState('');
   const [editCategory, setEditCategory] = useState<MemoryCategory>('fact');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
 
   const filteredMemories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -93,9 +118,27 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
     const k = newKey.trim();
     const v = newValue.trim();
     if (!k || !v) return;
+    if (isSensitiveMemoryContent(k, v)) {
+      setMemoryError('Passwords, API keys, OTPs, and card numbers cannot be stored in memory.');
+      return;
+    }
+    setMemoryError(null);
     onAddMemory({ key: k, value: v, category: newCategory });
     setNewKey('');
     setNewValue('');
+  };
+
+  const handleExportMemories = () => {
+    const json = exportMemoriesJson(memories);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `moshi-memories-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const beginEdit = (entry: MemoryEntry) => {
@@ -262,10 +305,11 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
                 aria-label="Memory category"
                 className="min-h-[44px] px-4 rounded-2xl moshi-glass-input text-[13px] text-[var(--moshi-text)]"
               >
-                <option value="preference">Preference</option>
-                <option value="fact">Fact</option>
-                <option value="contact_note">Contact</option>
-                <option value="routine">Routine</option>
+                {ALL_MEMORY_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
               </select>
             </div>
             <textarea
@@ -276,6 +320,11 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
               rows={3}
               className="w-full px-4 py-3 rounded-2xl moshi-glass-input text-[13px] text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)] resize-none leading-relaxed"
             />
+            {memoryError && (
+              <p className="text-[12px] text-red-400 px-1" role="alert">
+                {memoryError}
+              </p>
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"
@@ -304,7 +353,7 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(['all', 'preference', 'fact', 'contact_note', 'routine'] as const).map(
+            {(['all', ...ALL_MEMORY_CATEGORIES] as const).map(
               (cat) => {
                 const active = activeCategory === cat;
                 return (
@@ -338,6 +387,17 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
               className="w-full min-h-[44px] pl-11 pr-4 rounded-full moshi-glass-input text-[13px] text-[var(--moshi-text)] placeholder:text-[var(--moshi-subtle)]"
             />
           </div>
+
+          {memories.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportMemories}
+              className="min-h-[44px] px-4 rounded-full moshi-glass-subtle text-[12px] font-medium text-[var(--moshi-text-soft)] hover:border-[rgba(var(--moshi-accent-rgb),0.55)] hover:text-[var(--moshi-text)] cursor-pointer shrink-0 inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export JSON</span>
+            </button>
+          )}
 
           {memories.length > 0 && !confirmClearAll && (
             <button
@@ -406,10 +466,11 @@ export const MemoryView: React.FC<MemoryViewProps> = ({
                       }
                       className="w-full min-h-[38px] px-3.5 rounded-2xl moshi-glass-input text-[13px] text-[var(--moshi-text)]"
                     >
-                      <option value="preference">Preference</option>
-                      <option value="fact">Fact</option>
-                      <option value="contact_note">Contact</option>
-                      <option value="routine">Routine</option>
+                      {ALL_MEMORY_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
                     </select>
                     <textarea
                       value={editValue}

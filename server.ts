@@ -30,6 +30,7 @@ import {
   sanitizePrimeContacts,
 } from './server/chatService';
 import { planAutonomousTaskSteps } from './server/agentPlanner';
+import { getModelProviderCatalog } from './server/modelProvider';
 import { createRateLimiter } from './server/rateLimiter';
 import { createDefaultToolRegistry } from './server/toolRegistry';
 import { isValidOrbIntensity } from './src/memory/hiddenCapabilitiesMemory';
@@ -92,6 +93,12 @@ async function startServer() {
   app.get('/api/tools', (_req, res) => {
     res.json({
       tools: toolRegistry.getPublicMetadata(),
+    });
+  });
+
+  app.get('/api/providers', (_req, res) => {
+    res.json({
+      providers: getModelProviderCatalog(),
     });
   });
 

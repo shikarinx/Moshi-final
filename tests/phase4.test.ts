@@ -51,7 +51,7 @@ const BASE_CONTEXT: ToolExecutionContext = {
 
 test('ToolRegistry validates inputs, rejects unknown tools, and masks contact numbers', async () => {
   const registry = createDefaultToolRegistry();
-  assert.equal(registry.getDeclarations().length, 13);
+  assert.equal(registry.getDeclarations().length, 16);
 
   const unknown = await registry.invoke('eval_js', { code: 'process.exit()' }, BASE_CONTEXT);
   assert.equal(unknown.status, 'failed');

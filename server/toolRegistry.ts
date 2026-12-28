@@ -15,9 +15,14 @@ import type {
   SettingsPatch,
   ToolExecutionMode,
   ToolPermissionScope,
+  ToolRiskLevel,
   VoiceName,
   VoiceStyle,
 } from '../src/types/moshi';
+import {
+  isSensitiveMemoryContent,
+  VALID_MEMORY_CATEGORIES,
+} from '../src/utils/memoryStore';
 
 export const ALLOWED_WEB_APPS: Record<string, { label: string; url?: string }> = {
   youtube: { label: 'YouTube', url: 'https://www.youtube.com' },
@@ -86,6 +91,7 @@ export interface RegisteredTool<TArgs extends Record<string, unknown> = Record<s
   description: string;
   declaration: FunctionDeclaration;
   permissionScope: ToolPermissionScope;
+  riskLevel?: ToolRiskLevel;
   requiresConfirmation: boolean;
   executionMode: ToolExecutionMode;
   validateInput: (rawArgs: unknown) => ValidationOutcome<TArgs>;
@@ -182,6 +188,13 @@ export class ToolRegistry {
       name: t.name,
       description: t.description,
       permissionScope: t.permissionScope,
+      riskLevel:
+        t.riskLevel ??
+        (t.requiresConfirmation
+          ? 'high'
+          : t.permissionScope === 'none' || t.permissionScope === 'memory_read' || t.permissionScope === 'contacts_read'
+            ? 'low'
+            : 'medium'),
       requiresConfirmation: t.requiresConfirmation,
       executionMode: t.executionMode,
     }));
@@ -931,13 +944,15 @@ export function createDefaultToolRegistry(): ToolRegistry {
           },
           category: {
             type: Type.STRING,
-            description: 'One of: preference, fact, contact_note, routine.',
+            description:
+              'One of: preference, fact, contact_note, routine, goal, decision, episodic, procedural, working.',
           },
         },
         required: ['key', 'value'],
       },
     },
     permissionScope: 'memory_write',
+    riskLevel: 'medium',
     requiresConfirmation: false,
     executionMode: 'direct',
     validateInput: (raw) => {
@@ -946,21 +961,23 @@ export function createDefaultToolRegistry(): ToolRegistry {
       const key = cleanString(rec.key, 80);
       const value = cleanString(rec.value, 400);
       const rawCat = cleanString(rec.category, 30) as MemoryCategory;
-      const category: MemoryCategory =
-        rawCat === 'preference' ||
-        rawCat === 'fact' ||
-        rawCat === 'contact_note' ||
-        rawCat === 'routine'
-          ? rawCat
-          : 'fact';
+      const category: MemoryCategory = VALID_MEMORY_CATEGORIES.has(rawCat)
+        ? rawCat
+        : 'fact';
       if (!key || !value) {
         return { ok: false, error: 'Both key and value are required.' };
+      }
+      if (isSensitiveMemoryContent(key, value)) {
+        return {
+          ok: false,
+          error: 'Passwords, API keys, OTPs, and card numbers cannot be stored in memory.',
+        };
       }
       return { ok: true, data: { key, value, category } };
     },
     execute: ({ key, value, category }) => ({
       ok: true,
-      message: `Saved memory '${key}'.`,
+      message: `Saved memory '${key}' (${category}).`,
       memoryPatches: [{ action: 'upsert', entry: { key, value, category } }],
     }),
   });
@@ -1205,5 +1222,354 @@ export function createDefaultToolRegistry(): ToolRegistry {
     },
   });
 
+  // 14. Safe arithmetic calculator (zero eval / recursive-descent parser)
+  registry.register<{ expression: string }>({
+    name: 'calculate_expression',
+    description:
+      'Safely evaluate a math expression (+, -, *, /, %, ^, parentheses, decimals) locally without eval.',
+    declaration: {
+      name: 'calculate_expression',
+      description: 'Safely calculate a mathematical expression.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          expression: {
+            type: Type.STRING,
+            description: 'Arithmetic expression such as "(120 * 1.18) - 15".',
+          },
+        },
+        required: ['expression'],
+      },
+    },
+    permissionScope: 'none',
+    riskLevel: 'low',
+    requiresConfirmation: false,
+    executionMode: 'direct',
+    validateInput: (raw) => {
+      const rec = asRecord(raw);
+      if (!rec) return { ok: false, error: 'Expected object arguments.' };
+      const expression = cleanString(rec.expression, 160);
+      if (!expression) return { ok: false, error: 'expression is required.' };
+      if (!/^[0-9+\-*/%^().\s]+$/.test(expression)) {
+        return { ok: false, error: 'Only numbers, spaces, parentheses, and + - * / % ^ are allowed.' };
+      }
+      return { ok: true, data: { expression } };
+    },
+    execute: ({ expression }) => {
+      const evaluated = evaluateSafeMath(expression);
+      if (!evaluated.ok) {
+        return { ok: false, error: evaluated.error };
+      }
+      const rounded = Number.isInteger(evaluated.value)
+        ? String(evaluated.value)
+        : Number(evaluated.value.toPrecision(12)).toString();
+      return {
+        ok: true,
+        message: `${expression} = ${rounded}`,
+        data: { expression, result: evaluated.value, formatted: rounded },
+      };
+    },
+  });
+
+  // 15. Organize raw notes / research lines into structured Markdown
+  registry.register<{ title?: string; items: string[] }>({
+    name: 'organize_notes',
+    description:
+      'Deduplicate and organize raw notes, links, questions, or tasks into clean Markdown sections.',
+    declaration: {
+      name: 'organize_notes',
+      description: 'Organize raw notes or research items into structured Markdown.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          title: {
+            type: Type.STRING,
+            description: 'Optional document title.',
+          },
+          items: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Raw note items to categorize and deduplicate.',
+          },
+        },
+        required: ['items'],
+      },
+    },
+    permissionScope: 'none',
+    riskLevel: 'low',
+    requiresConfirmation: false,
+    executionMode: 'direct',
+    validateInput: (raw) => {
+      const rec = asRecord(raw);
+      if (!rec) return { ok: false, error: 'Expected object arguments.' };
+      const title = cleanString(rec.title, 100) || 'Organized Notes';
+      if (!Array.isArray(rec.items)) {
+        return { ok: false, error: 'items must be an array of strings.' };
+      }
+      const items = rec.items
+        .map((x) => cleanString(x, 400))
+        .filter(Boolean)
+        .slice(0, 60);
+      if (items.length === 0) {
+        return { ok: false, error: 'Provide at least one non-empty note item.' };
+      }
+      return { ok: true, data: { title, items } };
+    },
+    execute: ({ title, items }) => {
+      const seen = new Set<string>();
+      const tasks: string[] = [];
+      const links: string[] = [];
+      const questions: string[] = [];
+      const notes: string[] = [];
+
+      for (const item of items) {
+        const key = item.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (/^https?:\/\//i.test(item) || /\bhttps?:\/\/\S+/i.test(item)) {
+          links.push(item);
+        } else if (item.endsWith('?')) {
+          questions.push(item);
+        } else if (/^(\[ \]|\[x\]|- \[ \]|todo:|task:|buy |call |send |finish |build |fix )/i.test(item)) {
+          tasks.push(item.replace(/^(\[ \]|\[x\]|- \[ \]|todo:|task:)\s*/i, ''));
+        } else {
+          notes.push(item);
+        }
+      }
+
+      const sections: string[] = [`# ${title}`];
+      if (tasks.length) {
+        sections.push('## Tasks', ...tasks.map((t) => `- [ ] ${t}`));
+      }
+      if (links.length) {
+        sections.push('## Links', ...links.map((l) => `- ${l}`));
+      }
+      if (questions.length) {
+        sections.push('## Questions', ...questions.map((q) => `- ${q}`));
+      }
+      if (notes.length) {
+        sections.push('## Notes', ...notes.map((n) => `- ${n}`));
+      }
+      const markdown = sections.join('\n');
+      return {
+        ok: true,
+        message: `Organized ${seen.size} unique item(s) under "${title}".`,
+        data: {
+          title,
+          uniqueCount: seen.size,
+          counts: {
+            tasks: tasks.length,
+            links: links.length,
+            questions: questions.length,
+            notes: notes.length,
+          },
+          markdown,
+        },
+      };
+    },
+  });
+
+  // 16. Local deterministic task planner with explicit risk tiers & permission flags
+  registry.register<{ goal: string }>({
+    name: 'draft_task_plan',
+    description:
+      'Generate a structured, permission-aware step-by-step execution plan locally without making an extra LLM call.',
+    declaration: {
+      name: 'draft_task_plan',
+      description: 'Draft a step-by-step task plan with risk levels and permissions.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          goal: {
+            type: Type.STRING,
+            description: 'The user task goal to break down.',
+          },
+        },
+        required: ['goal'],
+      },
+    },
+    permissionScope: 'none',
+    riskLevel: 'low',
+    requiresConfirmation: false,
+    executionMode: 'direct',
+    validateInput: (raw) => {
+      const rec = asRecord(raw);
+      if (!rec) return { ok: false, error: 'Expected object arguments.' };
+      const goal = cleanString(rec.goal, 400);
+      if (!goal) return { ok: false, error: 'goal is required.' };
+      return { ok: true, data: { goal } };
+    },
+    execute: ({ goal }) => {
+      const lower = goal.toLowerCase();
+      const needsSendOrCall = /\b(call|dial|sms|text|whatsapp|email|send|bhej|message)\b/.test(lower);
+      const needsDeleteOrBuy = /\b(delete|remove|uninstall|clear|buy|order|pay|purchase|transfer)\b/.test(lower);
+      const needsSettings = /\b(setting|wifi|wi-fi|bluetooth|flashlight|volume|dark mode|brightness)\b/.test(lower);
+      const needsResearch = /\b(research|find|compare|best|course|search|summary|organize|list)\b/.test(lower);
+
+      const steps: Array<{
+        step: number;
+        label: string;
+        riskLevel: ToolRiskLevel;
+        requiresConfirmation: boolean;
+        permission: string;
+      }> = [
+        {
+          step: 1,
+          label: 'Clarify objective and check saved preferences/memories',
+          riskLevel: 'low',
+          requiresConfirmation: false,
+          permission: 'memory_read',
+        },
+      ];
+      if (needsResearch) {
+        steps.push({
+          step: steps.length + 1,
+          label: 'Gather and compare relevant options, then organize into structured Markdown',
+          riskLevel: 'low',
+          requiresConfirmation: false,
+          permission: 'internet_or_local',
+        });
+      }
+      if (needsSettings) {
+        steps.push({
+          step: steps.length + 1,
+          label: 'Review requested device/app setting change before applying',
+          riskLevel: 'high',
+          requiresConfirmation: true,
+          permission: 'settings_or_accessibility',
+        });
+      }
+      if (needsSendOrCall) {
+        steps.push({
+          step: steps.length + 1,
+          label: 'Confirm exact recipient and content before opening dialer or messaging app',
+          riskLevel: 'high',
+          requiresConfirmation: true,
+          permission: 'contacts_and_confirmation',
+        });
+      }
+      if (needsDeleteOrBuy) {
+        steps.push({
+          step: steps.length + 1,
+          label: 'Pause for explicit user approval (high-risk delete/purchase action)',
+          riskLevel: 'high',
+          requiresConfirmation: true,
+          permission: 'explicit_user_approval',
+        });
+      }
+      steps.push({
+        step: steps.length + 1,
+        label: 'Verify outcome and report what actually succeeded or failed',
+        riskLevel: 'low',
+        requiresConfirmation: false,
+        permission: 'none',
+      });
+
+      const overallRisk: ToolRiskLevel =
+        steps.some((s) => s.riskLevel === 'high') ? 'high' : 'low';
+      return {
+        ok: true,
+        message: `Drafted a ${steps.length}-step plan (${overallRisk} risk).`,
+        data: { goal, overallRisk, steps },
+      };
+    },
+  });
+
   return registry;
+}
+
+export function evaluateSafeMath(
+  expr: string
+): { ok: true; value: number } | { ok: false; error: string } {
+  const tokens = expr.match(/\d+(?:\.\d+)?|[+\-*/%^()]/g);
+  if (!tokens || tokens.length === 0) {
+    return { ok: false, error: 'Empty math expression.' };
+  }
+  if (tokens.join('') !== expr.replace(/\s+/g, '')) {
+    return { ok: false, error: 'Invalid token in math expression.' };
+  }
+
+  let pos = 0;
+  let depth = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpr = (): number => {
+    let val = parseTerm();
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const right = parseTerm();
+      val = op === '+' ? val + right : val - right;
+    }
+    return val;
+  };
+
+  const parseTerm = (): number => {
+    let val = parsePower();
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = consume();
+      const right = parsePower();
+      if ((op === '/' || op === '%') && right === 0) {
+        throw new Error('Division by zero.');
+      }
+      val = op === '*' ? val * right : op === '/' ? val / right : val % right;
+    }
+    return val;
+  };
+
+  const parsePower = (): number => {
+    const base = parseUnary();
+    if (peek() === '^') {
+      consume();
+      const exp = parsePower();
+      return Math.pow(base, exp);
+    }
+    return base;
+  };
+
+  const parseUnary = (): number => {
+    if (peek() === '+') {
+      consume();
+      return parseUnary();
+    }
+    if (peek() === '-') {
+      consume();
+      return -parseUnary();
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): number => {
+    const tok = peek();
+    if (tok === undefined) throw new Error('Unexpected end of expression.');
+    if (tok === '(') {
+      if (++depth > 32) throw new Error('Expression nesting too deep.');
+      consume();
+      const val = parseExpr();
+      if (consume() !== ')') throw new Error('Missing closing parenthesis.');
+      depth--;
+      return val;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(tok)) {
+      consume();
+      return Number(tok);
+    }
+    throw new Error(`Unexpected token '${tok}'.`);
+  };
+
+  try {
+    const value = parseExpr();
+    if (pos !== tokens.length) {
+      return { ok: false, error: `Unexpected token '${tokens[pos]}'.` };
+    }
+    if (!Number.isFinite(value)) {
+      return { ok: false, error: 'Result is not a finite number.' };
+    }
+    return { ok: true, value };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Invalid math expression.',
+    };
+  }
 }

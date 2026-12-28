@@ -62,6 +62,8 @@ export interface PrimeContact {
 
 export type ToolExecutionMode = 'direct' | 'web_link' | 'simulated' | 'unavailable';
 
+export type ToolRiskLevel = 'low' | 'medium' | 'high';
+
 export type ToolPermissionScope =
   | 'none'
   | 'contacts_read'
@@ -95,7 +97,16 @@ export interface ToolExecutionSummary {
   deviceStatePatch?: Partial<DeviceState>;
 }
 
-export type MemoryCategory = 'preference' | 'fact' | 'contact_note' | 'routine';
+export type MemoryCategory =
+  | 'preference'
+  | 'fact'
+  | 'contact_note'
+  | 'routine'
+  | 'goal'
+  | 'decision'
+  | 'episodic'
+  | 'procedural'
+  | 'working';
 
 export interface MemoryEntry {
   id: string;
@@ -132,6 +143,14 @@ export interface MemoryStoreInterface {
   ): MemoryEntry | null;
   remove(id: string): boolean;
   clearAll(): void;
+  retrieveRelevant?(query: string, limit?: number): MemoryEntry[];
+  findConflict?(candidate: { key: string; value: string; category?: MemoryCategory }): MemoryEntry | null;
+  exportJson?(): string;
+  importJson?(rawJson: string): {
+    imported: number;
+    skippedSecrets: number;
+    skippedInvalid: number;
+  };
 }
 
 export interface ChatMessage {
